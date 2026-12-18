@@ -51,6 +51,20 @@ func seedNotifs(t *testing.T, svc *ServiceNotification, count int) []uint {
 	return nids
 }
 
+// seedPostedNotifs seeds `count` notifications and publishes every one of
+// them, so they are visible to the client-facing read paths.
+func seedPostedNotifs(t *testing.T, svc *ServiceNotification, count int) []uint {
+	t.Helper()
+
+	nids := seedNotifs(t, svc, count)
+	for _, nid := range nids {
+		if err := svc.PostNotification(nid, 1); err != nil {
+			t.Fatalf("post nid %d: %v", nid, err)
+		}
+	}
+	return nids
+}
+
 // A client holding nothing (client_latest_nid == 0) gets the full history;
 // an empty repo reports the up-to-date business reply.
 func TestBatchUpdateFromZeroAndEmptyRepo(t *testing.T) {
@@ -66,7 +80,7 @@ func TestBatchUpdateFromZeroAndEmptyRepo(t *testing.T) {
 		t.Fatalf("unnec status = %d, want 400", unnec.StatusCode())
 	}
 
-	seedNotifs(t, svc, 3)
+	seedPostedNotifs(t, svc, 3)
 
 	batch, err := svc.GetNotificationBatchUpdate(0)
 	if err != nil {
@@ -86,7 +100,7 @@ func TestBatchUpdateFromZeroAndEmptyRepo(t *testing.T) {
 // re-sent).
 func TestBatchUpdateIsStrictlyIncremental(t *testing.T) {
 	svc := newNotifSvcEnv(t)
-	nids := seedNotifs(t, svc, 3)
+	nids := seedPostedNotifs(t, svc, 3)
 
 	batch, err := svc.GetNotificationBatchUpdate(nids[0])
 	if err != nil {
@@ -104,7 +118,7 @@ func TestBatchUpdateIsStrictlyIncremental(t *testing.T) {
 // A client already at the latest nid gets the up-to-date business reply.
 func TestBatchUpdateAlreadyLatestIsUnnecBiz(t *testing.T) {
 	svc := newNotifSvcEnv(t)
-	nids := seedNotifs(t, svc, 3)
+	nids := seedPostedNotifs(t, svc, 3)
 
 	_, err := svc.GetNotificationBatchUpdate(nids[2])
 	unnec, ok := errs.Easx[*errs.ErrUnnecBiz](err)
@@ -171,8 +185,9 @@ func TestGetSingleRemovedNidIs404(t *testing.T) {
 	}
 }
 
-// Post stamps post_by/post_at through the service layer; withdraw clears
-// them again while the notification itself stays available.
+// Post stamps post_by/post_at through the service layer and makes the
+// notification visible to clients; withdraw clears the stamp again and hides
+// it from clients while the row itself stays in the repo.
 func TestPostAndWithdrawLifecycle(t *testing.T) {
 	svc := newNotifSvcEnv(t)
 	nids := seedNotifs(t, svc, 2)
@@ -180,7 +195,7 @@ func TestPostAndWithdrawLifecycle(t *testing.T) {
 	if err := svc.PostNotification(nids[0], 42); err != nil {
 		t.Fatalf("post: %v", err)
 	}
-	posted, err := svc.GetNotificationSingleByNid(nids[0])
+	posted, err := svc.GetPostedNotificationSingleByNid(nids[0])
 	if err != nil {
 		t.Fatalf("get posted: %v", err)
 	}
@@ -191,6 +206,12 @@ func TestPostAndWithdrawLifecycle(t *testing.T) {
 	if err := svc.WithdrawNotification(nids[0]); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
+	if _, err := svc.GetPostedNotificationSingleByNid(nids[0]); err == nil {
+		t.Fatal("withdrawn notification must be invisible to clients")
+	} else if recErr, ok := errs.Easx[*errs.ErrDbRecord](err); !ok || recErr.StatusCode() != 404 {
+		t.Fatalf("withdrawn: expected 404 ErrDbRecord, got %v", err)
+	}
+
 	withdrawn, err := svc.GetNotificationSingleByNid(nids[0])
 	if err != nil {
 		t.Fatalf("get withdrawn: %v", err)
@@ -212,5 +233,82 @@ func TestDeleteNotificationSoftDeletes(t *testing.T) {
 	recErr, ok := errs.Easx[*errs.ErrDbRecord](err)
 	if !ok || recErr.StatusCode() != 404 {
 		t.Fatalf("expected 404 ErrDbRecord after delete, got %v", err)
+	}
+}
+
+// A client-facing single read hides unposted drafts behind a 404 and reveals
+// them once they are posted.
+func TestPostedSingleHidesUnpostedDraft(t *testing.T) {
+	svc := newNotifSvcEnv(t)
+	nids := seedNotifs(t, svc, 2)
+
+	_, err := svc.GetPostedNotificationSingleByNid(nids[0])
+	recErr, ok := errs.Easx[*errs.ErrDbRecord](err)
+	if !ok || recErr.StatusCode() != 404 {
+		t.Fatalf("unposted draft: expected 404 ErrDbRecord, got %v", err)
+	}
+
+	if err := svc.PostNotification(nids[0], 1); err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if _, err := svc.GetPostedNotificationSingleByNid(nids[0]); err != nil {
+		t.Fatalf("posted must be visible: %v", err)
+	}
+}
+
+// On an empty repo the client-facing single read must not panic.
+func TestPostedSingleEmptyRepoDoesNotPanic(t *testing.T) {
+	svc := newNotifSvcEnv(t)
+
+	_, err := svc.GetPostedNotificationSingleByNid(1)
+	if err == nil {
+		t.Fatal("empty repo: expected an error")
+	}
+	if _, ok := errs.Easx[*errs.ErrValidation](err); !ok {
+		t.Fatalf("empty repo: expected *ErrValidation, got %v", err)
+	}
+}
+
+// Batch reads and delta sync only expose posted notifications; drafts are
+// skipped and the window upper bound is the latest posted nid.
+func TestPostedBatchAndUpdateSkipDrafts(t *testing.T) {
+	svc := newNotifSvcEnv(t)
+	nids := seedNotifs(t, svc, 3)
+
+	if err := svc.PostNotification(nids[1], 1); err != nil {
+		t.Fatalf("post middle: %v", err)
+	}
+
+	batch, err := svc.GetNotificationBatchByNid(1, 3)
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if len(*batch) != 1 || (*batch)[0].Nid != nids[1] {
+		t.Fatalf("batch = %+v, want only nid %d", *batch, nids[1])
+	}
+
+	delta, err := svc.GetNotificationBatchUpdate(0)
+	if err != nil {
+		t.Fatalf("delta from 0: %v", err)
+	}
+	if len(*delta) != 1 || (*delta)[0].Nid != nids[1] {
+		t.Fatalf("delta = %+v, want only nid %d", *delta, nids[1])
+	}
+	if _, err := svc.GetNotificationBatchUpdate(nids[1]); err == nil {
+		t.Fatal("client at latest posted nid must get the up-to-date business reply")
+	} else if _, ok := errs.Easx[*errs.ErrUnnecBiz](err); !ok {
+		t.Fatalf("expected *ErrUnnecBiz, got %v", err)
+	}
+
+	// posting the newest makes it appear in the incremental delta
+	if err := svc.PostNotification(nids[2], 1); err != nil {
+		t.Fatalf("post newest: %v", err)
+	}
+	delta, err = svc.GetNotificationBatchUpdate(nids[1])
+	if err != nil {
+		t.Fatalf("delta after posting newest: %v", err)
+	}
+	if len(*delta) != 1 || (*delta)[0].Nid != nids[2] {
+		t.Fatalf("delta = %+v, want only nid %d", *delta, nids[2])
 	}
 }

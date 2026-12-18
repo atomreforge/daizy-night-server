@@ -55,11 +55,17 @@ type InterfaceServiceNotification interface {
 	// get notif with specific `nid`
 	GetNotificationSingleByNid(nid uint) (*model.Notification, error)
 
+	// posted only; ignore unposted/withdrawn ones;
+	GetPostedNotificationSingleByNid(nid uint) (*model.Notification, error)
+
 	// get notif with specific range of `nid`
 	GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.Notification, error)
 
 	// get the latest `nid` from repo
 	GetLatestNotificationNid() (uint, error)
+
+	// posted only; ignore unpotsed/withdrawn ones; for biz;
+	GetLatestPostedNotificationNid() (uint, error)
 
 	// post a notif to clients after created; `postBy` is the acting
 	// publisher's uid taken from the jwt claims

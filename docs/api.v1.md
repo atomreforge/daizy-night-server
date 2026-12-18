@@ -294,6 +294,8 @@
 
 通知读取端点，均需要认证。`nid` 语义：由服务端分配的严格正整数、单调递增（`1, 2, 3, ...`），永不为零；删除后的 `nid` 不回收复用。删除采用软删除，已删除的通知视为不存在。
 
+读取端点只返回**已发布**（`post_by`/`post_at` 非零）的通知：未发布草稿与已撤回通知对客户端不可见——批量与增量接口直接省略它们（结果可能因此出现 nid 空洞），单条读取返回 `404`。
+
 响应统一为 `{"payload": ..., "message": "..."}`；`payload` 内通知对象含 `md_title`、`md_content`（内联自 Markdown）、`nid`、`title_preview`、`post_by`、`post_at`、`levels` 等字段。
 
 #### GET /api/v1/public/notif/get/single
@@ -308,12 +310,12 @@
 
 - `200` 单条通知对象
 - `400` `nid` 缺失/为 0，或超过服务端最新 `nid`（无效值）
-- `404` `nid` 位于有效范围内但对应通知已被删除
+- `404` `nid` 位于有效范围内但对应通知已被删除、未发布或已撤回
 - `401` access token 缺失、无效或过期
 
 #### GET /api/v1/public/notif/get/batch
 
-按闭区间 `[nid_begin, nid_end]` 批量获取，按 `nid` 升序。
+按闭区间 `[nid_begin, nid_end]` 批量获取，按 `nid` 升序。仅返回其中已发布的通知；未发布、已撤回或已删除的 `nid` 不会出现在结果中。
 
 请求体：`nid_begin`、`nid_end`（uint）。任一为 0、或 `nid_begin >= nid_end` 返回 `400`。
 
@@ -323,7 +325,7 @@
 
 #### GET /api/v1/public/notif/get/update
 
-增量同步：返回严格大于 `client_latest_nid` 的全部通知（不含客户端已持有的那条）。
+增量同步：返回严格大于 `client_latest_nid` 的已发布通知（不含客户端已持有的那条）；上界为服务端最新已发布 `nid`，未发布/已撤回/已删除的通知不会出现（结果可能有 nid 空洞）。
 
 请求体：
 
@@ -384,9 +386,26 @@
 
 通知管理端点，均需要认证且要求 `admin` 角色。
 
+#### POST /api/v1/admin/notif/create
+
+创建一条**未发布**的通知草稿：`nid` 由服务端分配，`post_by`/`post_at` 恒为 0（请求中的发布戳会被忽略）；创建后需调用 `post` 才会对客户端可见。
+
+请求体（字段未加 json 标签，按 Go 字段名大小写不敏感绑定）：
+
+```json
+{
+  "Md": {"Title": "标题", "Content": "内容"},
+  "TitlePreview": "标题",
+  "Levels": {"Emergence": "B", "Importance": 5}
+}
+```
+
+- `200` `{"message": "ok"}`
+- `401` 认证失败 / `403` 已认证但角色非 `admin`
+
 #### POST /api/v1/admin/notif/post
 
-将一条通知标记为已发布：`post_by` 记录操作管理员的 uid，`post_at` 记录发布时间戳（unix 秒）。
+将一条通知标记为已发布：`post_by` 记录操作管理员的 uid，`post_at` 记录发布时间戳（unix 秒）。发布后该通知对已认证用户可读。
 
 请求体：`{"nid": uint}`（必填正整数）。
 
@@ -427,7 +446,7 @@
 
 #### POST /api/v1/admin/notif/withdraw
 
-取消发布：清除 `post_by`/`post_at` 发布戳，通知本体保留；对未发布通知同样成功（幂等）。
+取消发布：清除 `post_by`/`post_at` 发布戳，通知本体保留；对未发布通知同样成功（幂等）。撤回后该通知对客户端不可见；已经同步过该通知的客户端不会收到撤回通知。
 
 请求体：`{"nid": uint}`。
 

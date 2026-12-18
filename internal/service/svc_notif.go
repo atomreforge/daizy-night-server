@@ -53,6 +53,9 @@ func (s *ServiceNotification) DeleteNotification(nid uint) error {
 	return s.RepoNotification.RemoveItem(nid)
 }
 
+// GetNotificationSingleByNid is the raw lookup (internal/admin view): it
+// returns the record regardless of its post state. Client-facing reads must
+// go through GetPostedNotificationSingleByNid instead.
 func (s *ServiceNotification) GetNotificationSingleByNid(nid uint) (*model.Notification, error) {
 	// get latest nid from repo
 	nidLatest, err := s.GetLatestNotificationNid()
@@ -75,7 +78,29 @@ func (s *ServiceNotification) GetNotificationSingleByNid(nid uint) (*model.Notif
 	if err != nil {
 		return nil, err
 	}
-	return &n, nil
+	return n, nil
+}
+
+// GetPostedNotificationSingleByNid returns a posted notification by nid.
+// Unposted/withdrawn rows are invisible to clients and map to the same 404 as
+// a missing/deleted one (see RepoNotification.GetPostedItemByNid).
+func (s *ServiceNotification) GetPostedNotificationSingleByNid(nid uint) (*model.Notification, error) {
+	nidLatest, err := s.GetLatestNotificationNid()
+	if err != nil {
+		return nil, err
+	}
+
+	// nid must be a strictly positive value within the allocated range
+	if nid == 0 || nid > nidLatest {
+		return nil, errs.BuildErrValidation(
+			errs.ValidationKeyBadValue,
+			http.StatusBadRequest,
+			string(consts.JsonExprNid),
+			strconv.FormatUint(uint64(nid), 10),
+		)
+	}
+
+	return s.RepoNotification.GetPostedItemByNid(nid)
 }
 
 func (s *ServiceNotification) GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.Notification, error) {
@@ -100,7 +125,7 @@ func (s *ServiceNotification) GetNotificationBatchByNid(nidBegin uint, nidEnd ui
 	return batch, nil
 }
 
-// get latest nid
+// get true latest nid;
 func (s *ServiceNotification) GetLatestNotificationNid() (uint, error) {
 	latestNid, err := s.RepoNotification.GetLatestNotificationNid()
 	if err != nil {
@@ -109,8 +134,19 @@ func (s *ServiceNotification) GetLatestNotificationNid() (uint, error) {
 	return latestNid, nil
 }
 
-// GetNotificationBatchUpdate returns every notification strictly after the
-// client's `clientLatestNid`, up to the server's latest one. With monotonic
+// get latest posted nid; for biz;
+func (s *ServiceNotification) GetLatestPostedNotificationNid() (uint, error) {
+	latestNid, err := s.RepoNotification.GetLatestPostedNotificationNid()
+	if err != nil {
+		return 0, err
+	}
+	return latestNid, nil
+}
+
+// GetNotificationBatchUpdate returns every posted notification strictly after
+// the client's `clientLatestNid`, up to the server's latest posted one.
+// Unposted/withdrawn notifications are omitted, so the result may contain nid
+// gaps. With monotonic
 // nid allocation the nid ordering equals the creation ordering, so a numeric
 // window is a faithful delta. `clientLatestNid == 0` means the client holds
 // nothing and yields the full history; a client that is already up-to-date
@@ -118,7 +154,7 @@ func (s *ServiceNotification) GetLatestNotificationNid() (uint, error) {
 // reply instead of an empty payload.
 func (s *ServiceNotification) GetNotificationBatchUpdate(clientLatestNid uint) (*[]model.Notification, error) {
 	// server-side latest nid; 0 when the repo is empty
-	repoLatestNid, err := s.RepoNotification.GetLatestNotificationNid()
+	repoLatestNid, err := s.RepoNotification.GetLatestPostedNotificationNid()
 	if err != nil {
 		return nil, err
 	}

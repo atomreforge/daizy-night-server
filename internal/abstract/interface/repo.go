@@ -48,10 +48,15 @@ type InterfaceRepoNotification interface {
 	// positive, monotonically increasing integer (never zero, never reused)
 	CreateItem(n model.Notification) error
 	RemoveItem(nid uint) error
-	GetItemByNid(nid uint) (model.Notification, error)
+	// raw lookup; includes unposted/withdrawn rows (internal/admin use)
+	GetItemByNid(nid uint) (*model.Notification, error)
+	// posted-only lookup; unposted/withdrawn rows map to a 404-class error
+	GetPostedItemByNid(nid uint) (*model.Notification, error)
 	UpdateItem(n model.Notification) error
 	// greatest live nid; 0 when the table holds no live rows
 	GetLatestNotificationNid() (uint, error)
+	// differs from `GetlatestNotificationNid()`; this ignores unposted/withdrawn notif;
+	GetLatestPostedNotificationNid() (uint, error)
 	// closed range [nidBegin, nidEnd], ascending by nid; never a nil slice
 	GetNotificationBatch(nidBegin, nidEnd uint) (*[]model.Notification, error)
 	// stamp post_by/post_at (publish); unknown or removed nid -> 404-class error

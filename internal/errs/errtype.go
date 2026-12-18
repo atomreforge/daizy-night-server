@@ -53,6 +53,7 @@ const (
 	DbRecordNotFound
 	DbRecordUsernameNotFound
 	DbRecordEmailNotFound
+	DbRecordConcealed
 
 	JwtAccessTokenExpired
 	JwtAccessTokenInvalid
@@ -111,6 +112,7 @@ var errorMessages = map[errType]string{
 	DbRecordNotFound:         "db record not found",
 	DbRecordUsernameNotFound: "unknown user",
 	DbRecordEmailNotFound:    "unknown email",
+	DbRecordConcealed:        "not found",
 
 	JwtAccessTokenExpired:  "jwt access token expired",
 	JwtAccessTokenInvalid:  "jwt access token invalid",

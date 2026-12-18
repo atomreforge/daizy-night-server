@@ -16,7 +16,7 @@ import (
 	v1p "github.com/atomreforge/daizy-night-server/internal/api/v1/public/user"
 )
 
-// req admin
+// requires admin permission;
 func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 	// trace
 	utils.AppendCallChain(ctx, string(consts.ModExprHandlerNotif))
@@ -35,6 +35,7 @@ func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 		Nid:          0,
 		TitlePreview: req.TitlePreview,
 		PostBy:       0,
+		PostAt:       0,
 		Levels:       req.Levels,
 	}
 
@@ -48,7 +49,7 @@ func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 	return mid.RespondObj(ctx, http.StatusOK, v1p.ResponseCreateNotification{Message: string(consts.JsonExprMessageOk)})
 }
 
-// req admin
+// requires admin permission;
 func (h *HandlerComplex) HandleNotificationDelete(ctx *echo.Context) error {
 	// trace
 	utils.AppendCallChain(ctx, string(consts.ModExprHandlerNotif))
@@ -182,7 +183,7 @@ func (h *HandlerComplex) HandleNotificationGetSingle(ctx *echo.Context) error {
 	}
 
 	// call service
-	n, err := h.serviceNotification.GetNotificationSingleByNid(req.Nid)
+	n, err := h.serviceNotification.GetPostedNotificationSingleByNid(req.Nid)
 	if err != nil {
 		return err
 	}

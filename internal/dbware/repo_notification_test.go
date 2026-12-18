@@ -153,7 +153,10 @@ func TestGetNotificationBatchRangeAndOrdering(t *testing.T) {
 	r := newNotifTestEnv(t)
 
 	for _, title := range []string{"a", "b", "c", "d"} {
-		mustCreateNotif(t, r, title)
+		nid := mustCreateNotif(t, r, title)
+		if err := r.PostItem(nid, 1); err != nil {
+			t.Fatalf("post %q: %v", title, err)
+		}
 	}
 
 	batch, err := r.GetNotificationBatch(2, 3)
@@ -177,17 +180,21 @@ func TestGetNotificationBatchRangeAndOrdering(t *testing.T) {
 }
 
 // UpdateItem replaces the content fields but keeps server-owned columns
-// (created_at / deleted_at / post_by) intact.
+// (created_at / deleted_at / post_by / post_at) intact.
 func TestUpdateItemPreservesServerOwnedColumns(t *testing.T) {
 	r := newNotifTestEnv(t)
 
 	nid := mustCreateNotif(t, r, "original")
+	if err := r.PostItem(nid, 42); err != nil {
+		t.Fatalf("post: %v", err)
+	}
 	rec, err := r.GetItemByNid(nid)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
 	origCreated := rec.CreatedAt
 	origPostBy := rec.PostBy
+	origPostAt := rec.PostAt
 
 	updated := model.Notification{
 		Md:           model.Markdown{Title: "edited", Content: "edited content"},
@@ -210,6 +217,9 @@ func TestUpdateItemPreservesServerOwnedColumns(t *testing.T) {
 	}
 	if got.PostBy != origPostBy {
 		t.Fatalf("post_by changed: %d -> %d", origPostBy, got.PostBy)
+	}
+	if got.PostAt != origPostAt {
+		t.Fatalf("post_at changed: %d -> %d", origPostAt, got.PostAt)
 	}
 }
 
@@ -274,5 +284,76 @@ func TestWithdrawItemUnknownNidIs404(t *testing.T) {
 	recErr, ok := errs.Easx[*errs.ErrDbRecord](err)
 	if !ok || recErr.StatusCode() != 404 {
 		t.Fatalf("expected 404 ErrDbRecord, got %v", err)
+	}
+}
+
+// CreateItem always starts a notification as unposted: caller-provided post
+// stamps are ignored.
+func TestCreateItemZeroesPostStamp(t *testing.T) {
+	r := newNotifTestEnv(t)
+
+	n := model.Notification{
+		Md:           model.Markdown{Title: "forged-stamp", Content: "content"},
+		TitlePreview: "forged-stamp",
+		PostBy:       7,
+		PostAt:       12345,
+	}
+	if err := r.CreateItem(n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := r.GetItemByNid(1)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PostBy != 0 || got.PostAt != 0 {
+		t.Fatalf("post stamp must start zeroed: post_by=%d post_at=%d", got.PostBy, got.PostAt)
+	}
+}
+
+// GetPostedItemByNid hides unposted and withdrawn rows behind the same
+// 404-classified error as missing/deleted ones.
+func TestGetPostedItemByNidHidesUnpostedAndWithdrawn(t *testing.T) {
+	r := newNotifTestEnv(t)
+	nid := mustCreateNotif(t, r, "draft")
+
+	_, err := r.GetPostedItemByNid(nid)
+	recErr, ok := errs.Easx[*errs.ErrDbRecord](err)
+	if !ok || recErr.StatusCode() != 404 {
+		t.Fatalf("unposted: expected 404 ErrDbRecord, got %v", err)
+	}
+
+	if err := r.PostItem(nid, 1); err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if _, err := r.GetPostedItemByNid(nid); err != nil {
+		t.Fatalf("posted must be visible: %v", err)
+	}
+
+	if err := r.WithdrawItem(nid); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	_, err = r.GetPostedItemByNid(nid)
+	recErr, ok = errs.Easx[*errs.ErrDbRecord](err)
+	if !ok || recErr.StatusCode() != 404 {
+		t.Fatalf("withdrawn: expected 404 ErrDbRecord, got %v", err)
+	}
+}
+
+// GetNotificationBatch only returns posted notifications; drafts and
+// withdrawn ones are omitted from the range.
+func TestGetNotificationBatchOmitsUnposted(t *testing.T) {
+	r := newNotifTestEnv(t)
+	mustCreateNotif(t, r, "draft")
+	posted := mustCreateNotif(t, r, "posted")
+	if err := r.PostItem(posted, 1); err != nil {
+		t.Fatalf("post: %v", err)
+	}
+
+	batch, err := r.GetNotificationBatch(1, 2)
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if len(*batch) != 1 || (*batch)[0].Nid != posted {
+		t.Fatalf("batch(1,2) = %+v, want only nid %d", *batch, posted)
 	}
 }
