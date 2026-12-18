@@ -65,6 +65,7 @@ func New(
 	ptAdmin.Use(mid.AuthenJWT(pCrypto))
 	ptAdmin.Use(mid.RoleControl(consts.Admin))
 	ptAdmin.POST("/sudo", h.HandleAdminSudo)
+	ptAdmin.POST("/notif/create", h.HandleNotificationCreate)
 	ptAdmin.POST("/notif/post", h.HandleNotificationPost)
 	ptAdmin.POST("/notif/update", h.HandleNotificationUpdate)
 	ptAdmin.DELETE("/notif/delete", h.HandleNotificationDelete)
