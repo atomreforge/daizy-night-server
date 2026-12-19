@@ -129,8 +129,9 @@ func TestCalendarItemTableCreatedAndUsable(t *testing.T) {
 }
 
 // NewProviderDB must enable SQLite's safety pragmas (WAL, busy_timeout,
-// foreign keys, synchronous=NORMAL) and pin the pool to one connection so the
-// per-connection pragmas hold for every query.
+// foreign keys, synchronous=NORMAL) for every pooled connection and keep a
+// bounded multi-connection pool (single-connection pooling serialized all
+// queries and destroyed throughput under load).
 func TestSQLitePragmasApplied(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "pragmas.db")
 	p, err := NewProviderDB(struct {
@@ -143,7 +144,7 @@ func TestSQLitePragmasApplied(t *testing.T) {
 	defer p.Close()
 
 	var journal string
-	if err := p.DB().Raw("PRAGMA journal_mode").Scan(&journal).Error; err != nil {
+	if err := p.ReadDB().Raw("PRAGMA journal_mode").Scan(&journal).Error; err != nil {
 		t.Fatalf("query journal_mode: %v", err)
 	}
 	if !strings.EqualFold(journal, "wal") {
@@ -151,7 +152,7 @@ func TestSQLitePragmasApplied(t *testing.T) {
 	}
 
 	var busyTimeout int
-	if err := p.DB().Raw("PRAGMA busy_timeout").Scan(&busyTimeout).Error; err != nil {
+	if err := p.ReadDB().Raw("PRAGMA busy_timeout").Scan(&busyTimeout).Error; err != nil {
 		t.Fatalf("query busy_timeout: %v", err)
 	}
 	if busyTimeout != 5000 {
@@ -159,7 +160,7 @@ func TestSQLitePragmasApplied(t *testing.T) {
 	}
 
 	var foreignKeys int
-	if err := p.DB().Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error; err != nil {
+	if err := p.ReadDB().Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error; err != nil {
 		t.Fatalf("query foreign_keys: %v", err)
 	}
 	if foreignKeys != 1 {
@@ -167,19 +168,32 @@ func TestSQLitePragmasApplied(t *testing.T) {
 	}
 
 	var syncMode int
-	if err := p.DB().Raw("PRAGMA synchronous").Scan(&syncMode).Error; err != nil {
+	if err := p.ReadDB().Raw("PRAGMA synchronous").Scan(&syncMode).Error; err != nil {
 		t.Fatalf("query synchronous: %v", err)
 	}
 	if syncMode != 1 { // 1 == NORMAL
 		t.Fatalf("synchronous = %d, want 1 (NORMAL)", syncMode)
 	}
 
-	sqlDB, err := p.DB().DB()
+	writeDB, err := p.DB().DB()
 	if err != nil {
-		t.Fatalf("sql db: %v", err)
+		t.Fatalf("sql write db: %v", err)
 	}
-	if got := sqlDB.Stats().MaxOpenConnections; got != 1 {
-		t.Fatalf("MaxOpenConnections = %d, want 1", got)
+	if got := writeDB.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("write MaxOpenConnections = %d, want 1 (single writer)", got)
+	}
+	if p.ReadDB() == p.DB() {
+		t.Fatal("file-backed DB must use a separate read pool")
+	}
+	readDB, err := p.ReadDB().DB()
+	if err != nil {
+		t.Fatalf("sql read db: %v", err)
+	}
+	if got := readDB.Stats().MaxOpenConnections; got != sqliteReadMaxOpenConns {
+		t.Fatalf("read MaxOpenConnections = %d, want %d", got, sqliteReadMaxOpenConns)
+	}
+	if sqliteReadMaxOpenConns <= 1 {
+		t.Fatalf("sqliteReadMaxOpenConns must allow concurrent reads, got %d", sqliteReadMaxOpenConns)
 	}
 }
 
@@ -223,5 +237,38 @@ func TestSQLiteConcurrentWritesNoLockError(t *testing.T) {
 	}
 	if count != n {
 		t.Fatalf("rows = %d, want %d", count, n)
+	}
+}
+
+// withSQLiteParams must preserve caller-provided DSN parameters and only add
+// the missing per-connection options exactly once.
+func TestWithSQLiteParams(t *testing.T) {
+	plain := withSQLiteParams("./data.db")
+	for _, want := range []string{
+		"./data.db?",
+		"_busy_timeout=5000",
+		"_foreign_keys=on",
+		"_synchronous=NORMAL",
+		"_txlock=immediate",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("plain DSN %q missing %q", plain, want)
+		}
+	}
+
+	fileDSN := withSQLiteParams("file:test.db?mode=memory&cache=shared")
+	if !strings.HasPrefix(fileDSN, "file:test.db?mode=memory&cache=shared&") {
+		t.Fatalf("existing query params must be preserved: %q", fileDSN)
+	}
+	if strings.Count(fileDSN, "_busy_timeout=5000") != 1 {
+		t.Fatalf("busy_timeout must be appended once: %q", fileDSN)
+	}
+	if strings.Count(fileDSN, "?") != 1 {
+		t.Fatalf("must not introduce a second '?': %q", fileDSN)
+	}
+
+	custom := withSQLiteParams("./data.db?_txlock=exclusive")
+	if strings.Count(custom, "_txlock=") != 1 || !strings.Contains(custom, "_txlock=exclusive") {
+		t.Fatalf("caller txlock must win without duplication: %q", custom)
 	}
 }

@@ -74,7 +74,7 @@ func (r *RepoRegistercode) Updates(newrec model.RegistercodeRecord) error {
 
 func (r *RepoRegistercode) GetRecordByRegistercode(rawHex model.RegistercodeRawHex) (*model.RegistercodeRecord, error) {
 	var rec model.RegistercodeRecord
-	res := r.pDB.DB().Where("raw_hex = ?", string(rawHex)).First(&rec)
+	res := r.pDB.ReadDB().Where("raw_hex = ?", string(rawHex)).First(&rec)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return nil, errs.BuildErrDbRecord(

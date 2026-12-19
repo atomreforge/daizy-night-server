@@ -561,4 +561,4 @@
 - 课表 `DELETE` 后可再次 `PUT` 重新创建（新的 `calendar_id`）
 - 服务端支持 HTTPS（`security.tlsEnabled`）
 - 限流客户端 IP 默认忽略可伪造的转发头（可选 `http.trustProxyHeaders`），并统一输出安全响应头
-- SQLite 启动时启用 `journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL` 并固定单连接池
+- SQLite 启动时启用 `journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL`、`_txlock=immediate`；写入使用单连接写句柄、只读查询使用独立读连接池

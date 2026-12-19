@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	abstract "github.com/atomreforge/daizy-night-server/internal/abstract/interface"
 	"github.com/atomreforge/daizy-night-server/internal/errs"
@@ -17,7 +18,10 @@ import (
 var _ abstract.InterfaceProviderDB = (*ProviderDB)(nil)
 
 type ProviderDB struct {
+	// db is the single-connection write handle.
 	db *gorm.DB
+	// rdb is the multi-connection read pool (WAL); may be nil (falls back to db).
+	rdb *gorm.DB
 }
 
 func NewProviderDB(ctx struct {
@@ -37,16 +41,23 @@ func NewProviderDB(ctx struct {
 		IgnoreRecordNotFoundError: true,
 	})
 
-	// create or connect db
-	db, err := gorm.Open(sqlite.Open(ctx.DSN), &gorm.Config{
+	// create or connect db. Per-connection SQLite options (busy_timeout,
+	// foreign_keys, synchronous, txlock) are passed through the DSN so every
+	// pooled connection gets them; the pool is deliberately not pinned to a
+	// single connection so reads can run concurrently under WAL.
+	writeDSN := withSQLiteParams(ctx.DSN)
+	db, err := gorm.Open(sqlite.Open(writeDSN), &gorm.Config{
 		Logger:         gormLogger,
 		TranslateError: true,
+		// single-statement writes do not need gorm's implicit transaction;
+		// multi-statement operations already use explicit transactions
+		SkipDefaultTransaction: true,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	if err := applySQLitePragmas(db); err != nil {
+	if err := applySQLitePragmas(db, ctx.DSN); err != nil {
 		return nil, err
 	}
 
@@ -68,38 +79,112 @@ func NewProviderDB(ctx struct {
 		return nil, err
 	}
 
-	return &ProviderDB{db: db}, nil
+	// A separate read pool lets SELECTs run concurrently under WAL while the
+	// single write connection above serializes writers. In-memory shared-cache
+	// databases do not support concurrent connections plus WAL, so they fall
+	// back to the write handle for reads (tests only).
+	var rdb *gorm.DB
+	if !isMemoryDSN(ctx.DSN) {
+		rdb, err = openReadDB(writeDSN, gormLogger)
+		if err != nil {
+			return nil, fmt.Errorf("init read db: %w", err)
+		}
+	}
+
+	return &ProviderDB{db: db, rdb: rdb}, nil
 }
 
-// applySQLitePragmas configures the SQLite connection for reliable behaviour
-// under concurrent API traffic:
-//   - journal_mode=WAL: readers do not block the writer and vice versa;
-//   - busy_timeout=5000: wait for a lock instead of failing immediately with
+// openReadDB opens the read-only query pool against the same SQLite file.
+// WAL lets readers proceed concurrently while the single writer works; the
+// pool is bounded, and per-connection pragmas come from the DSN.
+func openReadDB(dsn string, gormLogger logger.Interface) (*gorm.DB, error) {
+	rdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger:                 gormLogger,
+		TranslateError:         true,
+		SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := rdb.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(sqliteReadMaxOpenConns)
+	sqlDB.SetMaxIdleConns(sqliteReadMaxOpenConns)
+	sqlDB.SetConnMaxLifetime(0)
+	return rdb, nil
+}
+
+// sqliteReadMaxOpenConns bounds the read pool. WAL lets readers run in
+// parallel with the single writer; keeping reads and writes on separate pools
+// avoids both the single-connection serialization bottleneck (all queries
+// queued behind one connection) and multi-writer busy-timeout spinning.
+const sqliteReadMaxOpenConns = 16
+
+// isMemoryDSN reports whether the DSN points to an in-memory SQLite database
+// (plain ":memory:" or a file: URI with mode=memory).
+func isMemoryDSN(dsn string) bool {
+	return dsn == ":memory:" || strings.Contains(dsn, "mode=memory")
+}
+
+// withSQLiteParams appends per-connection SQLite options to the DSN:
+//   - _busy_timeout=5000: wait for the writer lock instead of failing with
 //     SQLITE_BUSY ("database is locked");
-//   - foreign_keys=ON: enforce declared relations (e.g. calendar_items);
-//   - synchronous=NORMAL: durable default recommended together with WAL.
+//   - _foreign_keys=on: enforce declared relations (e.g. calendar_items);
+//   - _synchronous=NORMAL: durable default recommended together with WAL;
+//   - _txlock=immediate: write transactions take the write lock at BEGIN
+//     instead of failing later with SQLITE_BUSY_SNAPSHOT on lock upgrade.
 //
-// busy_timeout / foreign_keys are per-connection settings, so the pool is
-// pinned to one connection: combined with busy_timeout, write transactions
-// serialize in-process instead of racing on SQLite's single writer lock.
-func applySQLitePragmas(db *gorm.DB) error {
+// Options already present in the caller's DSN are left untouched.
+func withSQLiteParams(dsn string) string {
+	defaults := []string{
+		"_busy_timeout=5000",
+		"_foreign_keys=on",
+		"_synchronous=NORMAL",
+		"_txlock=immediate",
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	var b strings.Builder
+	b.WriteString(dsn)
+	for _, kv := range defaults {
+		key := kv[:strings.IndexByte(kv, '=')]
+		if strings.Contains(dsn, key+"=") {
+			continue
+		}
+		b.WriteString(sep)
+		b.WriteString(kv)
+		sep = "&"
+	}
+	return b.String()
+}
+
+// applySQLitePragmas configures the SQLite connection for reliable, concurrent
+// behaviour under API traffic:
+//   - journal_mode=WAL (persistent database setting): readers do not block the
+//     writer and vice versa;
+//   - busy_timeout / foreign_keys / synchronous / txlock are set per connection
+//     through the DSN in withSQLiteParams;
+//   - a bounded multi-connection pool allows concurrent reads while writes wait
+//     on busy_timeout.
+func applySQLitePragmas(db *gorm.DB, _ string) error {
 	sqlDB, err := db.DB()
 	if err != nil {
 		return err
 	}
+	// SQLite has a single writer. Serializing writes on one connection in Go
+	// avoids SQLite busy-timeout spinning between pooled writer connections,
+	// while the separate read pool (openReadDB) serves concurrent SELECTs.
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(0)
 
-	for _, stmt := range []string{
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA busy_timeout = 5000",
-		"PRAGMA foreign_keys = ON",
-		"PRAGMA synchronous = NORMAL",
-	} {
-		if err := db.Exec(stmt).Error; err != nil {
-			return fmt.Errorf("apply %s: %w", stmt, err)
-		}
+	// WAL is persisted in the database file; set it once on startup.
+	if err := db.Exec("PRAGMA journal_mode = WAL").Error; err != nil {
+		return fmt.Errorf("apply PRAGMA journal_mode = WAL: %w", err)
 	}
 	return nil
 }
@@ -165,11 +250,29 @@ func (p *ProviderDB) Check() error {
 }
 
 func (p *ProviderDB) Close() error {
-	sql, err := p.db.DB()
-	if err != nil {
-		return err
+	var firstErr error
+	if sqlDB, err := p.db.DB(); err != nil {
+		firstErr = err
+	} else if err := sqlDB.Close(); err != nil {
+		firstErr = err
 	}
-	return sql.Close()
+	if p.rdb != nil {
+		if sqlDB, err := p.rdb.DB(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if err := sqlDB.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (p *ProviderDB) DB() *gorm.DB { return p.db }
+
+func (p *ProviderDB) ReadDB() *gorm.DB {
+	if p.rdb != nil {
+		return p.rdb
+	}
+	return p.db
+}

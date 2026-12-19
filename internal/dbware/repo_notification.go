@@ -140,7 +140,7 @@ func (r *RepoNotification) UpdateItem(dto model.NotificationDTO) error {
 
 func (r *RepoNotification) GetItemByNid(nid uint) (*model.Notification, error) {
 	var n model.Notification
-	res := r.pDB.DB().Where("nid = ?", nid).First(&n)
+	res := r.pDB.ReadDB().Where("nid = ?", nid).First(&n)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return nil, errs.BuildErrDbRecord(
@@ -159,7 +159,7 @@ func (r *RepoNotification) GetItemByNid(nid uint) (*model.Notification, error) {
 // map to a 404-classified error so a reader cannot tell them apart.
 func (r *RepoNotification) GetPostedItemByNid(nid uint) (*model.Notification, error) {
 	var n model.Notification
-	res := r.pDB.DB().Where("nid = ?", nid).First(&n)
+	res := r.pDB.ReadDB().Where("nid = ?", nid).First(&n)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return nil, errs.BuildErrDbRecord(
@@ -189,7 +189,7 @@ func (r *RepoNotification) GetPostedItemByNid(nid uint) (*model.Notification, er
 // so we ask require admin permission to call this func?;
 func (r *RepoNotification) GetLatestNotificationNid() (uint, error) {
 	var n model.Notification
-	res := r.pDB.DB().Order("nid DESC").First(&n)
+	res := r.pDB.ReadDB().Order("nid DESC").First(&n)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return 0, nil
@@ -207,7 +207,7 @@ func (r *RepoNotification) GetLatestNotificationNid() (uint, error) {
 // unposted/withdrawn ones are ignored; if no posted notif exists, returns 0.
 func (r *RepoNotification) GetLatestPostedNotificationNid() (uint, error) {
 	var n model.Notification
-	res := r.pDB.DB().Where("post_at != 0").Order("nid DESC").First(&n)
+	res := r.pDB.ReadDB().Where("post_at != 0").Order("nid DESC").First(&n)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return 0, nil
@@ -228,7 +228,7 @@ func (r *RepoNotification) GetLatestPostedNotificationNid() (uint, error) {
 func (r *RepoNotification) GetNotificationBatch(nidBegin, nidEnd uint) (*[]model.Notification, error) {
 	batch := []model.Notification{}
 
-	res := r.pDB.DB().
+	res := r.pDB.ReadDB().
 		Where("nid >= ? AND nid <= ? AND post_at != 0", nidBegin, nidEnd).
 		Order("nid ASC").
 		Find(&batch)

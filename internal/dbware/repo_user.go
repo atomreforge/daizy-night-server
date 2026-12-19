@@ -118,7 +118,7 @@ func claimRegistercode(tx *gorm.DB, b *model.User) error {
 // GetUserByUid → 404 per the API docs). (nil, nil) is never returned.
 func (r *RepoUser) GetUserByUsername(name string) (*model.User, error) {
 	var user model.User
-	result := r.pDB.DB().Where(&model.User{Username: name}).First(&user)
+	result := r.pDB.ReadDB().Where(&model.User{Username: name}).First(&user)
 	if result.Error != nil {
 		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 			return nil, errs.BuildErrDbRecord(errs.DbRecordUsernameNotFound, http.StatusBadRequest, string(consts.InlineExprUser))
@@ -130,7 +130,7 @@ func (r *RepoUser) GetUserByUsername(name string) (*model.User, error) {
 
 func (r *RepoUser) GetUserByUid(uid uint) (*model.User, error) {
 	var user model.User
-	result := r.pDB.DB().Where("user_id = ?", uid).First(&user)
+	result := r.pDB.ReadDB().Where("user_id = ?", uid).First(&user)
 	if result.Error != nil {
 		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 			return nil, errs.BuildErrDbRecord(errs.DbRecordNotFound, http.StatusNotFound, string(consts.InlineExprUser))

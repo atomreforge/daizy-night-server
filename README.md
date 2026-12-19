@@ -165,7 +165,7 @@ The storage layer uses GORM with `gorm.io/driver/sqlite`, which wraps the **CGO-
 
 The repository currently uses the CGO driver. The `CGO_ENABLED=0` Linux/Darwin lines in `build` are therefore only compile checks — **do not ship those binaries**. Either build with CGO enabled for the target platform (for example in a Linux container with `gcc`) or switch to a pure-Go driver before cross-compiling.
 
-At startup the server pins SQLite to a single connection and applies `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL` so concurrent API traffic serializes cleanly instead of failing with `SQLITE_BUSY`.
+At startup the server configures SQLite for concurrent API traffic: `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `_txlock=immediate`. Writes and transactions use a dedicated **single-connection write handle** (SQLite has one writer; serializing in Go avoids busy-lock spinning), while read-only queries go through a separate **16-connection read pool** so SELECTs run concurrently under WAL.
 
 ## Configuration Reference
 
@@ -348,7 +348,7 @@ This project is licensed under the **Server Side Public License, version 1 (SSPL
 
 ## Changelog
 
-- **Unreleased** — `GET /api/v1/ping` authenticated heartbeat (reports `consts.Version`); notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); rate-limit client-IP hardening (direct peer by default, optional trusted-proxy XFF) and security response headers; SQLite WAL/busy_timeout pragmas with single-connection pool; regression & race tests
+- **Unreleased** — `GET /api/v1/ping` authenticated heartbeat (reports `consts.Version`); notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); rate-limit client-IP hardening (direct peer by default, optional trusted-proxy XFF) and security response headers; SQLite WAL/busy_timeout pragmas with a single-writer connection plus multi-connection read pool (hot token pruning shortened to one DELETE + one transaction); regression & race tests
 - **v0.8.3** — notification create endpoint; posted-only reads (drafts/withdrawn hidden with 404 or omitted; delta upper bound = latest posted nid); SSPL-1.0 license
 - **v0.8.2** — notification subsystem restored with tests; HTTP status-code fixes; docs
 - **v0.8.1** — notification subsystem refactor

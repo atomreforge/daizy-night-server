@@ -26,23 +26,27 @@ func NewRepoToken(pDB abstract.InterfaceProviderDB, cfg *config.Config) *RepoTok
 }
 
 func (r *RepoToken) SaveRefreshToken(uid uint, rawToken string) error {
-	// prune tokens that can never authenticate again
-	if err := r.PruneStaleTokens(uid); err != nil {
-		return err
-	}
+	// prune + insert in one transaction: one write commit instead of three
+	// separate auto-commit writes on the single-writer connection.
+	return r.pDB.DB().Transaction(func(tx *gorm.DB) error {
+		// prune tokens that can never authenticate again
+		if err := r.pruneStale(tx, uid); err != nil {
+			return err
+		}
 
-	// only the SHA256 lookup hash is stored: the raw token never touches
-	// the database, and the expensive argon2 hash of the token proved to be
-	// write-only dead weight (nothing ever compared TokenHash).
-	return r.pDB.DB().Create(&model.RefreshToken{
-		Uid:        uid,
-		LookupHash: utils.SHA256HashHex(rawToken),
-	}).Error
+		// only the SHA256 lookup hash is stored: the raw token never touches
+		// the database, and the expensive argon2 hash of the token proved to be
+		// write-only dead weight (nothing ever compared TokenHash).
+		return tx.Create(&model.RefreshToken{
+			Uid:        uid,
+			LookupHash: utils.SHA256HashHex(rawToken),
+		}).Error
+	})
 }
 
 func (r *RepoToken) GetRefreshToken(uid uint, rawToken string) (*model.RefreshToken, error) {
 	var token model.RefreshToken
-	err := r.pDB.DB().
+	err := r.pDB.ReadDB().
 		Where("uid = ? AND lookup_hash = ? AND revoked_at IS NULL", uid, utils.SHA256HashHex(rawToken)).
 		First(&token).Error
 	if err != nil {
@@ -81,16 +85,15 @@ func (r *RepoToken) RevokeRefreshToken(uid uint, rawToken string) error {
 func (r *RepoToken) pruneStale(tx *gorm.DB, uid uint) error {
 	now := time.Now()
 	cutoffRevoked := now.Add(-r.cfg.Security.JwtRevokedTokensRetainTime)
-	if err := tx.Where(
-		"uid = ? AND revoked_at IS NOT NULL AND revoked_at < ?",
-		uid, cutoffRevoked,
-	).Delete(&model.RefreshToken{}).Error; err != nil {
-		return err
-	}
 	cutoffExpired := now.Add(-(r.cfg.Security.JwtRefreshTokenExpireTime + r.cfg.Security.JwtRevokedTokensRetainTime))
+	// Single statement equivalent of the two previous DELETEs:
+	//   (a) revoked and past the revoked retention window, or
+	//   (b) never revoked (naturally expired) and past expiry + retention.
+	// Revoked rows older than cutoffRevoked are covered by (a), so (b) only
+	// needs revoked_at IS NULL.
 	return tx.Where(
-		"uid = ? AND created_at < ? AND (revoked_at IS NULL OR revoked_at < ?)",
-		uid, cutoffExpired, cutoffRevoked,
+		"uid = ? AND ((revoked_at IS NOT NULL AND revoked_at < ?) OR (revoked_at IS NULL AND created_at < ?))",
+		uid, cutoffRevoked, cutoffExpired,
 	).Delete(&model.RefreshToken{}).Error
 }
 
@@ -130,7 +133,7 @@ func (r *RepoToken) RotateRefreshToken(uid uint, usedLookupHash string, newRawTo
 
 func (r *RepoToken) GetUidByRefreshToken(rawToken string) (uint, error) {
 	var token model.RefreshToken
-	res := r.pDB.DB().
+	res := r.pDB.ReadDB().
 		Where("lookup_hash = ? AND revoked_at IS NULL", utils.SHA256HashHex(rawToken)).
 		First(&token)
 	if res.Error != nil {
@@ -149,7 +152,7 @@ func (r *RepoToken) GetUidByRefreshToken(rawToken string) (uint, error) {
 
 func (r *RepoToken) GetUserByRefreshToken(rawToken string) (*model.User, error) {
 	var token model.RefreshToken
-	res := r.pDB.DB().
+	res := r.pDB.ReadDB().
 		Where("lookup_hash = ? AND revoked_at IS NULL", utils.SHA256HashHex(rawToken)).
 		First(&token)
 	if res.Error != nil {
@@ -165,7 +168,7 @@ func (r *RepoToken) GetUserByRefreshToken(rawToken string) (*model.User, error) 
 	}
 
 	var user model.User
-	res = r.pDB.DB().Where("user_id = ?", token.Uid).First(&user)
+	res = r.pDB.ReadDB().Where("user_id = ?", token.Uid).First(&user)
 	if res.Error != nil {
 		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 			return nil,

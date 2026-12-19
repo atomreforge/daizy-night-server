@@ -48,7 +48,7 @@ func (r *RepoCalendar) RecordNewCalendar(b *model.CalendarTable) error {
 
 func (r *RepoCalendar) GetCalendarByUid(uid uint) (*model.CalendarTable, error) {
 	var rec model.CalendarTable
-	res := r.pDB.DB().
+	res := r.pDB.ReadDB().
 		Preload("Records", func(db *gorm.DB) *gorm.DB { return db.Order("weekday ASC, start_min ASC") }).
 		Where("user_id = ?", uid).First(&rec)
 	if res.Error != nil {

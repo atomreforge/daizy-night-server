@@ -165,7 +165,7 @@ go test -race ./internal/dbware ./internal/service
 
 当前仓库使用 CGO 驱动。因此 `build` 中 `CGO_ENABLED=0` 的 Linux/Darwin 目标仅可用于编译检查——**不要发布这些产物**。上线需为目标平台启用 CGO 构建（例如在带 `gcc` 的 Linux 容器内构建），或在交叉编译前切换到纯 Go 驱动。
 
-服务启动时会将 SQLite 连接池固定为单连接，并应用 `journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL`，使并发请求在进程内串行写入而不会因 `SQLITE_BUSY` 失败。
+服务启动时针对并发 API 流量配置 SQLite：`journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL`、`_txlock=immediate`。写入与事务使用独立的**单连接写句柄**（SQLite 只有一个写者，在 Go 层串行化可避免锁竞争空转），只读查询走独立的 **16 连接读连接池**，SELECT 在 WAL 下可并发执行。
 
 ## 配置参考
 
@@ -348,7 +348,7 @@ i18n/                    多语言 README
 
 ## 更新日志
 
-- **未发布（dev）** — 新增 `GET /api/v1/ping` 认证心跳端点（返回 `consts.Version`）；通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；限流客户端 IP 加固（默认仅 TCP 对端，可选可信反代 XFF）与安全响应头；SQLite 启用 WAL/busy_timeout 等 pragma 并固定单连接池；回归与竞态测试
+- **未发布（dev）** — 新增 `GET /api/v1/ping` 认证心跳端点（返回 `consts.Version`）；通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；限流客户端 IP 加固（默认仅 TCP 对端，可选可信反代 XFF）与安全响应头；SQLite 启用 WAL/busy_timeout 等 pragma，采用单写连接 + 多连接读池（令牌清理合并为单条 DELETE 并放入同一事务）；回归与竞态测试
 - **v0.8.3** — 新增通知创建端点；读取仅返回已发布通知（草稿/撤回以 404 隐藏或从区间省略，增量上界为最新已发布 nid）；采用 SSPL-1.0 许可证
 - **v0.8.2** — 恢复通知子系统并补测试；修正 HTTP 状态码；文档
 - **v0.8.1** — 通知子系统重构
