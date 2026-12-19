@@ -46,7 +46,7 @@ type InterfaceRepoCalendar interface {
 type InterfaceRepoNotification interface {
 	// inserts a notification; `Nid` is always server-allocated as a strictly
 	// positive, monotonically increasing integer (never zero, never reused)
-	CreateItem(n model.NotificationDTO) error
+	CreateItem(n model.NotificationDTO) (*uint, error)
 	RemoveItem(nid uint) error
 	// raw lookup; includes unposted/withdrawn rows (internal/admin use)
 	GetItemByNid(nid uint) (*model.Notification, error)

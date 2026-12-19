@@ -37,6 +37,11 @@ func (r *RepoCalendar) RecordNewCalendar(b *model.CalendarTable) error {
 		if count > 0 {
 			return errs.BuildErrValidation(errs.ValidationKeyDuplicatedValue, http.StatusBadRequest, string(consts.ExprUserID), string(consts.UiExprCalendar))
 		}
+		// a soft-deleted calendar still occupies the unique user_id slot;
+		// purge it (and its items) so a removed calendar can be recreated
+		if err := purgeDeletedCalendars(tx, b.UserID); err != nil {
+			return err
+		}
 		return createCalendar(tx, b)
 	})
 }
@@ -63,6 +68,11 @@ func (r *RepoCalendar) UpdateCalendar(b *model.CalendarTable) error {
 		var cur model.CalendarTable
 		err := tx.Where("user_id = ?", b.UserID).First(&cur).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// a soft-deleted calendar still occupies the unique user_id slot;
+			// purge it (and its items) so a removed calendar can be recreated
+			if err := purgeDeletedCalendars(tx, b.UserID); err != nil {
+				return err
+			}
 			return createCalendar(tx, b)
 		}
 		if err != nil {
@@ -137,8 +147,32 @@ func (r *RepoCalendar) RemoveCalendarByModel(b *model.CalendarTable) error {
 	})
 }
 
+// purgeDeletedCalendars hard-deletes the user's soft-deleted calendars and their
+// items. Soft-deleted rows still hold the unique user_id index, which otherwise
+// blocks creating a new calendar after DELETE (textbook "delete then PUT" fails).
+func purgeDeletedCalendars(tx *gorm.DB, uid uint) error {
+	var calendarIDs []uint
+	if err := tx.Unscoped().Model(&model.CalendarTable{}).
+		Where("user_id = ? AND deleted_at IS NOT NULL", uid).
+		Pluck("calendar_id", &calendarIDs).Error; err != nil {
+		return err
+	}
+	if len(calendarIDs) > 0 {
+		if err := tx.Unscoped().
+			Where("calendar_id IN ?", calendarIDs).
+			Delete(&model.CalendarItem{}).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Unscoped().
+		Where("user_id = ? AND deleted_at IS NOT NULL", uid).
+		Delete(&model.CalendarTable{}).Error
+}
+
 // createCalendar generates the business id (same recipe as CreateUser) and
-// inserts the calendar row plus its items.
+// inserts the calendar row plus its items. A duplicate-key error is attributed
+// before retrying: only a calendar_id collision is retried, while an active
+// calendar already owned by the user is reported as such instead of looping.
 func createCalendar(tx *gorm.DB, b *model.CalendarTable) error {
 	for i := 0; i < maxGenIDAttempts; i++ {
 		id, err := utils.GenRandID()
@@ -147,11 +181,24 @@ func createCalendar(tx *gorm.DB, b *model.CalendarTable) error {
 		}
 		b.CalendarID = id
 
-		if err := tx.Create(b).Error; err == nil {
+		err = tx.Create(b).Error
+		if err == nil {
 			return nil
-		} else if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		}
+		if !errors.Is(err, gorm.ErrDuplicatedKey) {
 			return err
 		}
+
+		// attribute: an active calendar of this user means user_id collided
+		var active int64
+		if qerr := tx.Model(&model.CalendarTable{}).
+			Where("user_id = ?", b.UserID).Count(&active).Error; qerr != nil {
+			return qerr
+		}
+		if active > 0 {
+			return errs.BuildErrValidation(errs.ValidationKeyDuplicatedValue, http.StatusBadRequest, string(consts.ExprUserID), string(consts.UiExprCalendar))
+		}
+		// otherwise the random calendar_id collided: retry with a new one
 	}
 	return errs.BuildErrValidation(errs.ValidationKeyDuplicatedValue, http.StatusInternalServerError, "calendar_id", "")
 }

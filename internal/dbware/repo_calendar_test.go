@@ -109,3 +109,89 @@ func TestUpdateCalendarZeroRoamingClearsStoredValues(t *testing.T) {
 		t.Fatalf("expected 2 records after re-put, got %d", len(got.Records))
 	}
 }
+
+// DELETE is a soft delete; a later PUT must still be able to recreate the
+// calendar instead of hitting the unique user_id index (regression: PUT
+// returned 500 "duplicated value" after DELETE).
+func TestUpdateCalendarRecreateAfterRemove(t *testing.T) {
+	r := newCalendarTestEnv(t)
+	const uid = uint(44)
+
+	if err := r.UpdateCalendar(&model.CalendarTable{
+		UserID:  uid,
+		Roaming: model.Roaming{Description: "old"},
+		Records: sampleCalendarRecords(),
+	}); err != nil {
+		t.Fatalf("initial create: %v", err)
+	}
+	oldCal, err := r.GetCalendarByUid(uid)
+	if err != nil {
+		t.Fatalf("initial get: %v", err)
+	}
+	oldCalID := oldCal.CalendarID
+
+	if err := r.RemoveCalendarByUid(uid); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := r.GetCalendarByUid(uid); err == nil {
+		t.Fatal("removed calendar must not be readable")
+	}
+
+	// recreate: must succeed with a fresh calendar_id and new content
+	if err := r.UpdateCalendar(&model.CalendarTable{
+		UserID:  uid,
+		Roaming: model.Roaming{Description: "new"},
+		Records: []model.CalendarItem{
+			{Weekday: 2, StartMin: 100, EndMin: 200, Title: "New"},
+		},
+	}); err != nil {
+		t.Fatalf("recreate after remove: %v", err)
+	}
+	got, err := r.GetCalendarByUid(uid)
+	if err != nil {
+		t.Fatalf("get recreated: %v", err)
+	}
+	if got.Description != "new" || len(got.Records) != 1 || got.Records[0].Title != "New" {
+		t.Fatalf("unexpected recreated calendar: %+v", got)
+	}
+	if got.CalendarID == oldCalID {
+		t.Fatalf("recreated calendar reused the old calendar_id %d", oldCalID)
+	}
+
+	// the purged old calendar and its items must be gone (no unscoped leftovers)
+	var oldRows, oldItems int64
+	if err := r.pDB.DB().Unscoped().Model(&model.CalendarTable{}).
+		Where("calendar_id = ?", oldCalID).Count(&oldRows).Error; err != nil {
+		t.Fatalf("count old calendar: %v", err)
+	}
+	if oldRows != 0 {
+		t.Fatalf("old soft-deleted calendar row still present: %d", oldRows)
+	}
+	if err := r.pDB.DB().Unscoped().Model(&model.CalendarItem{}).
+		Where("calendar_id = ?", oldCalID).Count(&oldItems).Error; err != nil {
+		t.Fatalf("count old items: %v", err)
+	}
+	if oldItems != 0 {
+		t.Fatalf("old calendar items still present: %d", oldItems)
+	}
+}
+
+// RecordNewCalendar (direct insert path) also cleans up a soft-deleted calendar
+// so the unique user_id index does not block the new insert.
+func TestRecordNewCalendarAfterRemove(t *testing.T) {
+	r := newCalendarTestEnv(t)
+	const uid = uint(45)
+
+	if err := r.RecordNewCalendar(&model.CalendarTable{UserID: uid, Records: sampleCalendarRecords()}); err != nil {
+		t.Fatalf("initial create: %v", err)
+	}
+	if err := r.RemoveCalendarByUid(uid); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if err := r.RecordNewCalendar(&model.CalendarTable{UserID: uid, Records: sampleCalendarRecords()}); err != nil {
+		t.Fatalf("recreate after remove: %v", err)
+	}
+	if _, err := r.GetCalendarByUid(uid); err != nil {
+		t.Fatalf("get recreated: %v", err)
+	}
+}

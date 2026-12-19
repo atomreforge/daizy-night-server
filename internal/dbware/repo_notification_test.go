@@ -42,14 +42,21 @@ func mustCreateNotif(t *testing.T, r *RepoNotification, title string) uint {
 		Markdown:     model.Markdown{Title: title, Content: "content of " + title},
 		TitlePreview: title,
 	}
-	if err := r.CreateItem(n); err != nil {
+	nidPtr, err := r.CreateItem(n)
+	if err != nil {
 		t.Fatalf("create %q: %v", title, err)
 	}
-	nid, err := r.GetLatestNotificationNid()
+	if nidPtr == nil || *nidPtr == 0 {
+		t.Fatalf("create %q returned invalid nid: %v", title, nidPtr)
+	}
+	latest, err := r.GetLatestNotificationNid()
 	if err != nil {
 		t.Fatalf("latest nid after create %q: %v", title, err)
 	}
-	return nid
+	if *nidPtr != latest {
+		t.Fatalf("create %q returned nid %d, latest nid %d", title, *nidPtr, latest)
+	}
+	return *nidPtr
 }
 
 // Nid is a strictly positive, monotonically increasing server-assigned
@@ -78,8 +85,12 @@ func TestCreateItemIgnoresCallerProvidedNid(t *testing.T) {
 		TitlePreview: "forged",
 		Nid:          9999,
 	}
-	if err := r.CreateItem(n); err != nil {
+	nidPtr, err := r.CreateItem(n)
+	if err != nil {
 		t.Fatalf("create: %v", err)
+	}
+	if nidPtr == nil || *nidPtr != 1 {
+		t.Fatalf("CreateItem returned nid %v, want 1", nidPtr)
 	}
 	if _, err := r.GetItemByNid(9999); err == nil {
 		t.Fatal("caller-provided nid 9999 must not be persisted")
@@ -303,10 +314,14 @@ func TestCreateItemZeroesPostStamp(t *testing.T) {
 		PostBy:       7,
 		PostAt:       12345,
 	}
-	if err := r.CreateItem(n); err != nil {
+	nidPtr, err := r.CreateItem(n)
+	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, err := r.GetItemByNid(1)
+	if nidPtr == nil || *nidPtr == 0 {
+		t.Fatalf("CreateItem returned invalid nid: %v", nidPtr)
+	}
+	got, err := r.GetItemByNid(*nidPtr)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -372,14 +387,51 @@ func TestCreateItemPersistsLevels(t *testing.T) {
 		TitlePreview: "levels",
 		Levels:       consts.Levels{Emergence: consts.A, Importance: 9},
 	}
-	if err := r.CreateItem(n); err != nil {
+	nidPtr, err := r.CreateItem(n)
+	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, err := r.GetItemByNid(1)
+	if nidPtr == nil || *nidPtr == 0 {
+		t.Fatalf("CreateItem returned invalid nid: %v", nidPtr)
+	}
+	got, err := r.GetItemByNid(*nidPtr)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
 	if got.Levels.Emergence != consts.A || got.Levels.Importance != 9 {
 		t.Fatalf("levels lost on create: %+v", got.Levels)
+	}
+}
+
+// The nid returned by CreateItem is the real allocated nid: a fresh draft is
+// not client-visible, and PostItem(returned nid) makes it retrievable.
+func TestCreateItemReturnedNidIsPostable(t *testing.T) {
+	r := newNotifTestEnv(t)
+
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "postable", Content: "content"},
+		TitlePreview: "postable",
+	}
+	nidPtr, err := r.CreateItem(n)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if nidPtr == nil || *nidPtr == 0 {
+		t.Fatalf("CreateItem returned invalid nid: %v", nidPtr)
+	}
+	nid := *nidPtr
+
+	if _, err := r.GetPostedItemByNid(nid); err == nil {
+		t.Fatal("fresh notification must not be posted")
+	}
+	if err := r.PostItem(nid, 42); err != nil {
+		t.Fatalf("post returned nid %d: %v", nid, err)
+	}
+	got, err := r.GetPostedItemByNid(nid)
+	if err != nil {
+		t.Fatalf("get posted by returned nid: %v", err)
+	}
+	if got.Nid != nid || got.TitlePreview != "postable" || got.PostBy != 42 {
+		t.Fatalf("unexpected notification: %+v", got)
 	}
 }

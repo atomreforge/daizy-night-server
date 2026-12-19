@@ -39,7 +39,7 @@ type InterfaceServiceHealth interface {
 }
 
 type InterfaceServiceNotification interface {
-	CreateNotification(n model.NotificationDTO) error
+	CreateNotification(n model.NotificationDTO) (nid *uint, err error)
 
 	// not physically delete from repo
 	DeleteNotification(nid uint) error

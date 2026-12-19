@@ -24,8 +24,12 @@ func NewServiceNotification(repoNotification *dbware.RepoNotification) *ServiceN
 	}
 }
 
-func (s *ServiceNotification) CreateNotification(dto model.NotificationDTO) error {
-	return s.RepoNotification.CreateItem(dto)
+func (s *ServiceNotification) CreateNotification(dto model.NotificationDTO) (*uint, error) {
+	nid, err := s.RepoNotification.CreateItem(dto)
+	if err != nil {
+		return nil, err
+	}
+	return nid, nil
 }
 
 func (s *ServiceNotification) RemoveNotification(nid uint) error {

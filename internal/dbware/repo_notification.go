@@ -35,8 +35,9 @@ func NewRepoNotification(pDB abstract.InterfaceProviderDB) *RepoNotification {
 // so the in-transaction MAX+1 allocation is race-free.
 //
 // `PostAt` & `PostBy` will be set to zero on creation; will be stamped when the notif is posted.
-func (r *RepoNotification) CreateItem(dto model.NotificationDTO) error {
-	return r.pDB.DB().Transaction(func(tx *gorm.DB) error {
+func (r *RepoNotification) CreateItem(dto model.NotificationDTO) (*uint, error) {
+	var nid uint
+	err := r.pDB.DB().Transaction(func(tx *gorm.DB) error {
 		// build notif and set zero: nid is server-allocated and post stamps are
 		// only set when the notification is posted
 		n := model.TransNotificationDTO2Model(&dto)
@@ -50,10 +51,16 @@ func (r *RepoNotification) CreateItem(dto model.NotificationDTO) error {
 			return err
 		}
 		n.Nid = nextNid
-
-		// repo ops
-		return tx.Create(n).Error
+		if err := tx.Create(n).Error; err != nil {
+			return err
+		}
+		nid = n.Nid
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &nid, nil
 }
 
 // wait for fix: to require a withdraw-first before a delete for a posted notif.

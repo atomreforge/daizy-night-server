@@ -41,14 +41,21 @@ func seedNotifs(t *testing.T, svc *ServiceNotification, count int) []uint {
 			TitlePreview: title,
 			Levels:       consts.Levels{Emergence: consts.B, Importance: 5},
 		}
-		if err := svc.CreateNotification(n); err != nil {
+		nidPtr, err := svc.CreateNotification(n)
+		if err != nil {
 			t.Fatalf("seed %q: %v", title, err)
+		}
+		if nidPtr == nil || *nidPtr == 0 {
+			t.Fatalf("seed %q: CreateNotification returned invalid nid: %v", title, nidPtr)
 		}
 		nid, err := svc.GetLatestNotificationNid()
 		if err != nil {
 			t.Fatalf("latest nid after seed %q: %v", title, err)
 		}
-		nids = append(nids, nid)
+		if *nidPtr != nid {
+			t.Fatalf("seed %q: CreateNotification returned nid %d, latest %d", title, *nidPtr, nid)
+		}
+		nids = append(nids, *nidPtr)
 	}
 	return nids
 }
@@ -359,4 +366,38 @@ func singleValue(n *model.NotificationDTO) model.NotificationDTO {
 		return model.NotificationDTO{}
 	}
 	return *n
+}
+
+// CreateNotification returns the allocated nid, which must be immediately
+// usable for follow-up operations (post, posted single read).
+func TestCreateNotificationReturnsUsableNid(t *testing.T) {
+	svc := newNotifSvcEnv(t)
+
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "created", Content: "content"},
+		TitlePreview: "created",
+		Levels:       consts.Levels{Emergence: consts.C, Importance: 2},
+	}
+	nidPtr, err := svc.CreateNotification(n)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if nidPtr == nil || *nidPtr == 0 {
+		t.Fatalf("CreateNotification returned invalid nid: %v", nidPtr)
+	}
+	nid := *nidPtr
+
+	if _, err := svc.GetPostedNotificationSingleByNid(nid); err == nil {
+		t.Fatal("fresh draft must not be visible to clients")
+	}
+	if err := svc.PostNotification(nid, 7); err != nil {
+		t.Fatalf("post returned nid %d: %v", nid, err)
+	}
+	got, err := svc.GetPostedNotificationSingleByNid(nid)
+	if err != nil {
+		t.Fatalf("get posted by returned nid: %v", err)
+	}
+	if got.Nid != nid || got.TitlePreview != "created" || got.PostBy != 7 || got.Levels.Emergence != consts.C {
+		t.Fatalf("unexpected notification: %+v", got)
+	}
 }

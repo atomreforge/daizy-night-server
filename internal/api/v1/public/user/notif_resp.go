@@ -4,6 +4,7 @@ import "github.com/atomreforge/daizy-night-server/internal/model"
 
 type ResponseCreateNotification struct {
 	Message string `json:"message"`
+	Nid     uint   `json:"nid"`
 }
 
 type ResponseUpdateNotification struct {

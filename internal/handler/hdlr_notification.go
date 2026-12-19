@@ -40,13 +40,19 @@ func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 	}
 
 	// formal svc ops;
-	err = h.serviceNotification.CreateNotification(n)
+	nid, err := h.serviceNotification.CreateNotification(n)
 	if err != nil {
 		return err
 	}
+	if nid == nil {
+		return echo.ErrInternalServerError
+	}
 
 	// respond
-	return mid.RespondObj(ctx, http.StatusOK, v1p.ResponseCreateNotification{Message: string(consts.JsonExprMessageOk)})
+	return mid.RespondObj(ctx, http.StatusOK, v1p.ResponseCreateNotification{
+		Message: string(consts.JsonExprMessageOk),
+		Nid:     *nid,
+	})
 }
 
 // requires admin permission;
