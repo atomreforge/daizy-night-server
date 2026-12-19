@@ -25,6 +25,7 @@
 - **公共只读域** — 任何已认证用户均可读取任意用户在 `/api/v1/public/user/{username}/...` 下的*脱敏*资料（不含 `email`、`github_id`、`github_login`）与课表。属主校验仅适用于自我访问路由。
 - **课表** — 面向单用户的周课表（`0` = 周日，时间以距当天 00:00 的分钟数表示），采用整体替换语义，通过 `/api/v1/user/{username}/calendar` 上的 `GET`、`PUT`、`DELETE` 访问。`PUT` 首次调用即创建且幂等；`DELETE` 幂等，删除后再次 `PUT` 会使用新的 `calendar_id` 重新创建课表。
 - **健康检查** — `GET /api/v1/public/health/db` 报告数据库连通性（需要认证）。
+- **Ping / 心跳** — `GET /api/v1/ping`（需要认证，任意角色）返回 `server ok version <Version>`；版本号来自 `consts.Version`，可在构建时通过 `-ldflags "-X github.com/atomreforge/daizy-night-server/internal/consts.Version=vX.Y.Z"` 覆盖。
 
 ### 通知系统
 
@@ -198,6 +199,7 @@ go test -race ./internal/dbware ./internal/service
 | `DELETE` | `/api/v1/user/{username}/calendar` | 已认证（本人） | 删除课表及全部条目；幂等 |
 | `GET` | `/api/v1/public/user/{username}/info` | 已认证 | 任意用户的脱敏资料 |
 | `GET` | `/api/v1/public/user/{username}/calendar` | 已认证 | 任意用户的课表（剥离 `roaming` 字段） |
+| `GET` | `/api/v1/ping` | 已认证 | 心跳（`server ok version <Version>`），任意角色 |
 | `GET` | `/api/v1/public/health/db` | 已认证 | 数据库连通性检查 |
 | `GET` | `/api/v1/public/notif/get/single` | 已认证 | 按 `nid` 获取单条已发布通知（JSON body） |
 | `GET` | `/api/v1/public/notif/get/batch` | 已认证 | 按闭区间 `[nid_begin, nid_end]` 获取已发布通知，升序（JSON body） |
@@ -327,7 +329,7 @@ i18n/                    多语言 README
 
 ## 更新日志
 
-- **未发布（dev）** — 通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；回归与竞态测试
+- **未发布（dev）** — 新增 `GET /api/v1/ping` 认证心跳端点（返回 `consts.Version`）；通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；回归与竞态测试
 - **v0.8.3** — 新增通知创建端点；读取仅返回已发布通知（草稿/撤回以 404 隐藏或从区间省略，增量上界为最新已发布 nid）；采用 SSPL-1.0 许可证
 - **v0.8.2** — 恢复通知子系统并补测试；修正 HTTP 状态码；文档
 - **v0.8.1** — 通知子系统重构

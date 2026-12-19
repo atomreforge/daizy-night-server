@@ -25,6 +25,7 @@ The project name _Daizy Night_ is a homophone of _The Hazy Night_.
 - **Public read-only domain** — any authenticated user may read the *sanitized* profile (without `email`, `github_id`, `github_login`) and the calendar of any user under `/api/v1/public/user/{username}/...`. Ownership checks apply to self-access routes only.
 - **Calendar** — a per-user weekly schedule (`0` = Sunday, minutes-of-day slots) with full-replacement semantics, available through `GET`, `PUT` and `DELETE` on `/api/v1/user/{username}/calendar`. `PUT` creates the calendar on first use and is idempotent; `DELETE` is idempotent and a later `PUT` recreates the calendar with a fresh `calendar_id`.
 - **Health check** — `GET /api/v1/public/health/db` reports database connectivity (requires authentication).
+- **Ping / heartbeat** — `GET /api/v1/ping` (authenticated, any role) returns `server ok version <Version>`; the version string comes from `consts.Version` and can be overridden at build time via `-ldflags "-X github.com/atomreforge/daizy-night-server/internal/consts.Version=vX.Y.Z"`.
 
 ### Notification system
 
@@ -198,6 +199,7 @@ All routes are prefixed with `/api/v1`; request and response bodies are JSON (`C
 | `DELETE` | `/api/v1/user/{username}/calendar` | authenticated (self) | Deletes the calendar with all records; idempotent |
 | `GET` | `/api/v1/public/user/{username}/info` | authenticated | Sanitized profile of any user |
 | `GET` | `/api/v1/public/user/{username}/calendar` | authenticated | Calendar of any user, `roaming` fields stripped |
+| `GET` | `/api/v1/ping` | authenticated | Heartbeat (`server ok version <Version>`), any role |
 | `GET` | `/api/v1/public/health/db` | authenticated | Database connectivity check |
 | `GET` | `/api/v1/public/notif/get/single` | authenticated | A single posted notification by `nid` (JSON body) |
 | `GET` | `/api/v1/public/notif/get/batch` | authenticated | Posted notifications in the closed `[nid_begin, nid_end]` range, ascending (JSON body) |
@@ -327,7 +329,7 @@ This project is licensed under the **Server Side Public License, version 1 (SSPL
 
 ## Changelog
 
-- **Unreleased** — notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); regression & race tests
+- **Unreleased** — `GET /api/v1/ping` authenticated heartbeat (reports `consts.Version`); notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); regression & race tests
 - **v0.8.3** — notification create endpoint; posted-only reads (drafts/withdrawn hidden with 404 or omitted; delta upper bound = latest posted nid); SSPL-1.0 license
 - **v0.8.2** — notification subsystem restored with tests; HTTP status-code fixes; docs
 - **v0.8.1** — notification subsystem refactor

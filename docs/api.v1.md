@@ -353,6 +353,17 @@
 - `401` access token 缺失、无效或过期
 - `404` 用户不存在
 
+### GET /api/v1/ping
+
+心跳端点：任意已认证用户（`user` / `admin` 均可）可访问，用于客户端探活。
+
+请求头：`Authorization: Bearer <access_token>`
+
+响应：
+
+- `200` `{"message": "server ok version v0.8.3"}`（版本号取自 `internal/consts.Version`，可在构建时通过 `-ldflags "-X github.com/atomreforge/daizy-night-server/internal/consts.Version=vX.Y.Z"` 覆盖）
+- `401` access token 缺失、无效或过期
+
 ### GET /api/v1/public/health/db
 
 数据库健康检查。需要认证。
@@ -535,6 +546,7 @@
 
 ## 版本说明（v0.8.3 与 dev 未发布改动）
 
+- 新增 `GET /api/v1/ping` 认证心跳端点（返回 `server ok version <Version>`）
 - 通知响应改为专用 DTO：`md_title` / `md_content` 顶层内联，`nid` 为数字（不再暴露 GORM 内部字段）
 - 读取端点仅返回已发布通知；草稿/撤回不可见（单条 404，批量/增量省略）
 - `POST /api/v1/admin/notif/create` 新增并返回分配的 `nid`

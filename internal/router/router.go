@@ -44,18 +44,25 @@ func New(
 	ptUser.PUT("/:username/calendar", h.HandleCalendarPut)
 	ptUser.DELETE("/:username/calendar", h.HandleCalendarDelete)
 
-	// any user
-	ptAuthOnly := e.Group("/api/v1/public")
+	// any authenticated user (auth-only endpoints, no ownership check)
+	ptAuthOnly := e.Group("/api/v1")
 	ptAuthOnly.Use(mid.AuthenJWT(pCrypto))
 	ptAuthOnly.Use(mid.MarkDomain(consts.DomainUnauthorized))
-	ptAuthOnly.GET("/health/db", h.HandleHealthCheckDb)
+	ptAuthOnly.GET("/ping", h.HandlePing)
 
-	ptAuthOnly.GET("/notif/get/single", h.HandleNotificationGetSingle)
-	ptAuthOnly.GET("/notif/get/batch", h.HandleNotificationGetBatch)
-	ptAuthOnly.GET("/notif/get/update", h.HandleNotificationGetBatchUpdate)
+	// legacy `/api/v1/public/*` endpoints that are authenticated but are not
+	// part of the public user domain; paths are kept unchanged for clients
+	ptLegacyPublic := ptAuthOnly.Group("/public")
+	ptLegacyPublic.GET("/health/db", h.HandleHealthCheckDb)
 
-	ptPublic := ptAuthOnly.Group("/user")
-	// AuthenJWT/DomainUnauthorized are inherited from ptAuthOnly; override as public domain
+	ptLegacyPublic.GET("/notif/get/single", h.HandleNotificationGetSingle)
+	ptLegacyPublic.GET("/notif/get/batch", h.HandleNotificationGetBatch)
+	ptLegacyPublic.GET("/notif/get/update", h.HandleNotificationGetBatchUpdate)
+
+	// public read-only domain: any authenticated user may read any user's
+	// sanitized profile/calendar; ownership checks do not apply
+	ptPublic := ptLegacyPublic.Group("/user")
+	// AuthenJWT/DomainUnauthorized are inherited; override as public domain
 	ptPublic.Use(mid.MarkDomain(consts.DomainPublic))
 	ptPublic.GET("/:username/info", h.HandleInfo)
 	ptPublic.GET("/:username/calendar", h.HandleCalendarGet)
