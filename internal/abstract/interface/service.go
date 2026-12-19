@@ -39,27 +39,27 @@ type InterfaceServiceHealth interface {
 }
 
 type InterfaceServiceNotification interface {
-	CreateNotification(n model.Notification) error
+	CreateNotification(n model.NotificationDTO) error
 
 	// not physically delete from repo
 	DeleteNotification(nid uint) error
 
-	UpdateNotification(n model.Notification) error
+	UpdateNotification(n model.NotificationDTO) error
 
 	// withdraw a posted notification
 	WithdrawNotification(nid uint) error
 
 	// backend compares the latest nid in repo with that client has; execute sync ops.
-	GetNotificationBatchUpdate(clientLatestNid uint) (*[]model.Notification, error)
+	GetNotificationBatchUpdate(clientLatestNid uint) (*[]model.NotificationDTO, error)
 
 	// get notif with specific `nid`
-	GetNotificationSingleByNid(nid uint) (*model.Notification, error)
+	GetNotificationSingleByNid(nid uint) (*model.NotificationDTO, error)
 
 	// posted only; ignore unposted/withdrawn ones;
-	GetPostedNotificationSingleByNid(nid uint) (*model.Notification, error)
+	GetPostedNotificationSingleByNid(nid uint) (*model.NotificationDTO, error)
 
 	// get notif with specific range of `nid`
-	GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.Notification, error)
+	GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.NotificationDTO, error)
 
 	// get the latest `nid` from repo
 	GetLatestNotificationNid() (uint, error)

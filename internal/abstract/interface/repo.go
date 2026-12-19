@@ -46,13 +46,13 @@ type InterfaceRepoCalendar interface {
 type InterfaceRepoNotification interface {
 	// inserts a notification; `Nid` is always server-allocated as a strictly
 	// positive, monotonically increasing integer (never zero, never reused)
-	CreateItem(n model.Notification) error
+	CreateItem(n model.NotificationDTO) error
 	RemoveItem(nid uint) error
 	// raw lookup; includes unposted/withdrawn rows (internal/admin use)
 	GetItemByNid(nid uint) (*model.Notification, error)
 	// posted-only lookup; unposted/withdrawn rows map to a 404-class error
 	GetPostedItemByNid(nid uint) (*model.Notification, error)
-	UpdateItem(n model.Notification) error
+	UpdateItem(n model.NotificationDTO) error
 	// greatest live nid; 0 when the table holds no live rows
 	GetLatestNotificationNid() (uint, error)
 	// differs from `GetlatestNotificationNid()`; this ignores unposted/withdrawn notif;

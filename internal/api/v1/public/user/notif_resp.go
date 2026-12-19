@@ -24,18 +24,18 @@ type ResponsePostNotification struct {
 
 // share the same resp body with `ResponseGetNotificationBatch`
 type ResponseGetNotificationBatchUpdate struct {
-	Payload []model.Notification `json:"payload"`
-	Message string               `json:"message"`
+	Payload []model.NotificationDTO `json:"payload"`
+	Message string                  `json:"message"`
 }
 
 type ResponseGetNotificationBatch struct {
-	Payload []model.Notification `json:"payload"`
-	Message string               `json:"message"`
+	Payload []model.NotificationDTO `json:"payload"`
+	Message string                  `json:"message"`
 }
 
 type ResponseGetNotificationSingle struct {
-	Payload model.Notification `json:"payload"`
-	Message string             `json:"message"`
+	Payload model.NotificationDTO `json:"payload"`
+	Message string                `json:"message"`
 }
 
 type ResponseUploadAndPostNotification struct {

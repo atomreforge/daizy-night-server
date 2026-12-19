@@ -30,8 +30,8 @@ func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 
 	// build notif; Nid is server-allocated by the repo and PostBy/PostAt are
 	// stamped when the notification is posted, so all three stay zero here
-	n := model.Notification{
-		Md:           req.Md,
+	n := model.NotificationDTO{
+		Markdown:     req.Md,
 		Nid:          0,
 		TitlePreview: req.TitlePreview,
 		PostBy:       0,
@@ -39,7 +39,7 @@ func (h *HandlerComplex) HandleNotificationCreate(ctx *echo.Context) error {
 		Levels:       req.Levels,
 	}
 
-	// formal repo ops
+	// formal svc ops;
 	err = h.serviceNotification.CreateNotification(n)
 	if err != nil {
 		return err
@@ -106,8 +106,8 @@ func (h *HandlerComplex) HandleNotificationUpdate(ctx *echo.Context) error {
 	// explicit construction: never forward client-controlled gorm.Model
 	// columns (id/created_at/updated_at/deleted_at); PostBy is preserved
 	// server-side by the repo's UpdateItem
-	n := model.Notification{
-		Md:           req.Md,
+	n := model.NotificationDTO{
+		Markdown:     req.Md,
 		Nid:          req.Nid,
 		TitlePreview: req.TitlePreview,
 		Levels:       req.Levels,
@@ -191,6 +191,7 @@ func (h *HandlerComplex) HandleNotificationGetSingle(ctx *echo.Context) error {
 	// build resp body
 	resp := v1p.ResponseGetNotificationSingle{
 		Payload: *n,
+		Message: string(consts.JsonExprMessageOk),
 	}
 
 	// http respond
@@ -217,9 +218,9 @@ func (h *HandlerComplex) HandleNotificationGetBatch(ctx *echo.Context) error {
 	}
 
 	// build resp body
-	resp := v1p.ResponseGetNotificationBatchUpdate{
+	resp := v1p.ResponseGetNotificationBatch{
 		Payload: *batch,
-		Message: string(consts.HttpExprOk),
+		Message: string(consts.JsonExprMessageOk),
 	}
 
 	// http respond
@@ -245,8 +246,9 @@ func (h *HandlerComplex) HandleNotificationGetBatchUpdate(ctx *echo.Context) err
 	}
 
 	// build resp body
-	resp := v1p.ResponseGetNotificationBatch{
+	resp := v1p.ResponseGetNotificationBatchUpdate{
 		Payload: *batch,
+		Message: string(consts.JsonExprMessageOk),
 	}
 
 	// http respond

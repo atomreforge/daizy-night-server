@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atomreforge/daizy-night-server/internal/consts"
 	"github.com/atomreforge/daizy-night-server/internal/errs"
 	"github.com/atomreforge/daizy-night-server/internal/model"
 
@@ -37,8 +38,8 @@ func newNotifTestEnv(t *testing.T) *RepoNotification {
 // mustCreateNotif inserts a notification and returns its server-assigned nid.
 func mustCreateNotif(t *testing.T, r *RepoNotification, title string) uint {
 	t.Helper()
-	n := model.Notification{
-		Md:           model.Markdown{Title: title, Content: "content of " + title},
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: title, Content: "content of " + title},
 		TitlePreview: title,
 	}
 	if err := r.CreateItem(n); err != nil {
@@ -72,8 +73,8 @@ func TestCreateItemAllocatesSequentialPositiveNid(t *testing.T) {
 func TestCreateItemIgnoresCallerProvidedNid(t *testing.T) {
 	r := newNotifTestEnv(t)
 
-	n := model.Notification{
-		Md:           model.Markdown{Title: "forged", Content: "forged content"},
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "forged", Content: "forged content"},
 		TitlePreview: "forged",
 		Nid:          9999,
 	}
@@ -196,10 +197,11 @@ func TestUpdateItemPreservesServerOwnedColumns(t *testing.T) {
 	origPostBy := rec.PostBy
 	origPostAt := rec.PostAt
 
-	updated := model.Notification{
-		Md:           model.Markdown{Title: "edited", Content: "edited content"},
+	updated := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "edited", Content: "edited content"},
 		Nid:          nid,
 		TitlePreview: "edited",
+		Levels:       consts.Levels{Emergence: consts.B, Importance: 5},
 	}
 	if err := r.UpdateItem(updated); err != nil {
 		t.Fatalf("update: %v", err)
@@ -211,6 +213,9 @@ func TestUpdateItemPreservesServerOwnedColumns(t *testing.T) {
 	}
 	if got.TitlePreview != "edited" || got.Md.Content != "edited content" {
 		t.Fatalf("content not updated: %+v", got)
+	}
+	if got.Levels.Emergence != consts.B || got.Levels.Importance != 5 {
+		t.Fatalf("levels not updated: %+v", got.Levels)
 	}
 	if !got.CreatedAt.Equal(origCreated) {
 		t.Fatalf("created_at changed: %v -> %v", origCreated, got.CreatedAt)
@@ -292,8 +297,8 @@ func TestWithdrawItemUnknownNidIs404(t *testing.T) {
 func TestCreateItemZeroesPostStamp(t *testing.T) {
 	r := newNotifTestEnv(t)
 
-	n := model.Notification{
-		Md:           model.Markdown{Title: "forged-stamp", Content: "content"},
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "forged-stamp", Content: "content"},
 		TitlePreview: "forged-stamp",
 		PostBy:       7,
 		PostAt:       12345,
@@ -355,5 +360,26 @@ func TestGetNotificationBatchOmitsUnposted(t *testing.T) {
 	}
 	if len(*batch) != 1 || (*batch)[0].Nid != posted {
 		t.Fatalf("batch(1,2) = %+v, want only nid %d", *batch, posted)
+	}
+}
+
+// CreateItem persists Levels; the DTO carries it and the repo must not drop it.
+func TestCreateItemPersistsLevels(t *testing.T) {
+	r := newNotifTestEnv(t)
+
+	n := model.NotificationDTO{
+		Markdown:     model.Markdown{Title: "levels", Content: "content"},
+		TitlePreview: "levels",
+		Levels:       consts.Levels{Emergence: consts.A, Importance: 9},
+	}
+	if err := r.CreateItem(n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := r.GetItemByNid(1)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Levels.Emergence != consts.A || got.Levels.Importance != 9 {
+		t.Fatalf("levels lost on create: %+v", got.Levels)
 	}
 }

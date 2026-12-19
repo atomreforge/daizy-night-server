@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/atomreforge/daizy-night-server/internal/consts"
 	"github.com/atomreforge/daizy-night-server/internal/dbware"
 	"github.com/atomreforge/daizy-night-server/internal/errs"
 	"github.com/atomreforge/daizy-night-server/internal/model"
@@ -35,9 +36,10 @@ func seedNotifs(t *testing.T, svc *ServiceNotification, count int) []uint {
 	nids := make([]uint, 0, count)
 	for i := 0; i < count; i++ {
 		title := fmt.Sprintf("notif-%02d", i)
-		n := model.Notification{
-			Md:           model.Markdown{Title: title, Content: "content"},
+		n := model.NotificationDTO{
+			Markdown:     model.Markdown{Title: title, Content: "content"},
 			TitlePreview: title,
+			Levels:       consts.Levels{Emergence: consts.B, Importance: 5},
 		}
 		if err := svc.CreateNotification(n); err != nil {
 			t.Fatalf("seed %q: %v", title, err)
@@ -311,4 +313,50 @@ func TestPostedBatchAndUpdateSkipDrafts(t *testing.T) {
 	if len(*delta) != 1 || (*delta)[0].Nid != nids[2] {
 		t.Fatalf("delta = %+v, want only nid %d", *delta, nids[2])
 	}
+}
+
+// The single, batch and delta read paths must all carry the full DTO field
+// set: markdown content, post stamps and levels.
+func TestDTOContainsFullFields(t *testing.T) {
+	svc := newNotifSvcEnv(t)
+	nids := seedPostedNotifs(t, svc, 2)
+
+	single, err := svc.GetPostedNotificationSingleByNid(nids[0])
+	if err != nil {
+		t.Fatalf("single: %v", err)
+	}
+	batch, err := svc.GetNotificationBatchByNid(1, 2)
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	delta, err := svc.GetNotificationBatchUpdate(0)
+	if err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+
+	for name, dto := range map[string]model.NotificationDTO{
+		"single": singleValue(single),
+		"batch0": (*batch)[0],
+		"delta0": (*delta)[0],
+	} {
+		if dto.Nid != nids[0] {
+			t.Fatalf("%s.nid = %d, want %d", name, dto.Nid, nids[0])
+		}
+		if dto.Markdown.Title == "" || dto.Markdown.Content == "" {
+			t.Fatalf("%s markdown lost: %+v", name, dto.Markdown)
+		}
+		if dto.PostBy != 1 || dto.PostAt == 0 {
+			t.Fatalf("%s post stamp lost: post_by=%d post_at=%d", name, dto.PostBy, dto.PostAt)
+		}
+		if dto.Levels.Emergence != consts.B || dto.Levels.Importance != 5 {
+			t.Fatalf("%s levels lost: %+v", name, dto.Levels)
+		}
+	}
+}
+
+func singleValue(n *model.NotificationDTO) model.NotificationDTO {
+	if n == nil {
+		return model.NotificationDTO{}
+	}
+	return *n
 }

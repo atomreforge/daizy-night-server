@@ -35,12 +35,14 @@ func NewRepoNotification(pDB abstract.InterfaceProviderDB) *RepoNotification {
 // so the in-transaction MAX+1 allocation is race-free.
 //
 // `PostAt` & `PostBy` will be set to zero on creation; will be stamped when the notif is posted.
-func (r *RepoNotification) CreateItem(n model.Notification) error {
+func (r *RepoNotification) CreateItem(dto model.NotificationDTO) error {
 	return r.pDB.DB().Transaction(func(tx *gorm.DB) error {
-		// set zero
+		// build notif and set zero: nid is server-allocated and post stamps are
+		// only set when the notification is posted
+		n := model.TransNotificationDTO2Model(&dto)
 		n.Nid = 0
-		n.PostAt = 0
 		n.PostBy = 0
+		n.PostAt = 0
 
 		// allocate next nid
 		var nextNid uint
@@ -50,7 +52,7 @@ func (r *RepoNotification) CreateItem(n model.Notification) error {
 		n.Nid = nextNid
 
 		// repo ops
-		return tx.Create(&n).Error
+		return tx.Create(n).Error
 	})
 }
 
@@ -109,21 +111,23 @@ func (r *RepoNotification) WithdrawItem(nid uint) error {
 }
 
 // wait for fix: should warn or block a delete of a posted notif (require withdraw-first);
-func (r *RepoNotification) UpdateItem(n model.Notification) error {
-	rec, err := r.GetItemByNid(n.Nid)
+func (r *RepoNotification) UpdateItem(dto model.NotificationDTO) error {
+	rec, err := r.GetItemByNid(dto.Nid)
 	if err != nil {
 		return err
 	}
+
+	// build model from dto; the dto carries no server-owned fields, so the
+	// persisted stamps/metadata are copied over from the existing record
+	n := model.TransNotificationDTO2Model(&dto)
 	n.ID = rec.ID
-	// preserve server-owned columns: zero values coming from the caller must
-	// not overwrite the persisted ones on Save()
-	n.CreatedAt = rec.CreatedAt
-	n.DeletedAt = rec.DeletedAt
 	n.PostAt = rec.PostAt
 	n.PostBy = rec.PostBy
+	n.CreatedAt = rec.CreatedAt
+	n.DeletedAt = rec.DeletedAt
 
 	return r.pDB.DB().Transaction(func(tx *gorm.DB) error {
-		return tx.Model(&rec).Save(&n).Error
+		return tx.Model(&rec).Save(n).Error
 	})
 }
 

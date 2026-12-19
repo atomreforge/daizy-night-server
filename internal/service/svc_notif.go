@@ -24,16 +24,16 @@ func NewServiceNotification(repoNotification *dbware.RepoNotification) *ServiceN
 	}
 }
 
-func (s *ServiceNotification) CreateNotification(n model.Notification) error {
-	return s.RepoNotification.CreateItem(n)
+func (s *ServiceNotification) CreateNotification(dto model.NotificationDTO) error {
+	return s.RepoNotification.CreateItem(dto)
 }
 
 func (s *ServiceNotification) RemoveNotification(nid uint) error {
 	return s.RepoNotification.RemoveItem(nid)
 }
 
-func (s *ServiceNotification) UpdateNotification(n model.Notification) error {
-	return s.RepoNotification.UpdateItem(n)
+func (s *ServiceNotification) UpdateNotification(dto model.NotificationDTO) error {
+	return s.RepoNotification.UpdateItem(dto)
 }
 
 // PostNotification stamps the notification as posted: `PostBy` records the
@@ -56,7 +56,7 @@ func (s *ServiceNotification) DeleteNotification(nid uint) error {
 // GetNotificationSingleByNid is the raw lookup (internal/admin view): it
 // returns the record regardless of its post state. Client-facing reads must
 // go through GetPostedNotificationSingleByNid instead.
-func (s *ServiceNotification) GetNotificationSingleByNid(nid uint) (*model.Notification, error) {
+func (s *ServiceNotification) GetNotificationSingleByNid(nid uint) (*model.NotificationDTO, error) {
 	// get latest nid from repo
 	nidLatest, err := s.GetLatestNotificationNid()
 	if err != nil {
@@ -78,13 +78,19 @@ func (s *ServiceNotification) GetNotificationSingleByNid(nid uint) (*model.Notif
 	if err != nil {
 		return nil, err
 	}
-	return n, nil
+
+	// build dto from model
+	dto := model.TransNotificationModel2DTO(n)
+
+	// return
+	return dto, nil
 }
 
 // GetPostedNotificationSingleByNid returns a posted notification by nid.
 // Unposted/withdrawn rows are invisible to clients and map to the same 404 as
 // a missing/deleted one (see RepoNotification.GetPostedItemByNid).
-func (s *ServiceNotification) GetPostedNotificationSingleByNid(nid uint) (*model.Notification, error) {
+func (s *ServiceNotification) GetPostedNotificationSingleByNid(nid uint) (*model.NotificationDTO, error) {
+	// check latest nid;
 	nidLatest, err := s.GetLatestNotificationNid()
 	if err != nil {
 		return nil, err
@@ -100,10 +106,19 @@ func (s *ServiceNotification) GetPostedNotificationSingleByNid(nid uint) (*model
 		)
 	}
 
-	return s.RepoNotification.GetPostedItemByNid(nid)
+	// formal query;
+	n, err := s.RepoNotification.GetPostedItemByNid(nid)
+	if err != nil {
+		return nil, err
+	}
+
+	// build dto from model;
+	dto := model.TransNotificationModel2DTO(n)
+	// return
+	return dto, nil
 }
 
-func (s *ServiceNotification) GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.Notification, error) {
+func (s *ServiceNotification) GetNotificationBatchByNid(nidBegin uint, nidEnd uint) (*[]model.NotificationDTO, error) {
 	// validate; nid is a strictly positive, monotonic integer, so zero is
 	// never a valid bound and begin must stay strictly below end
 	if nidBegin == 0 || nidEnd == 0 || nidBegin >= nidEnd {
@@ -121,8 +136,11 @@ func (s *ServiceNotification) GetNotificationBatchByNid(nidBegin uint, nidEnd ui
 		return nil, err
 	}
 
+	// build dto from model
+	batchDTO := model.TransNotificationBatchModel2DTO(batch)
+
 	// return
-	return batch, nil
+	return batchDTO, nil
 }
 
 // get true latest nid;
@@ -152,7 +170,7 @@ func (s *ServiceNotification) GetLatestPostedNotificationNid() (uint, error) {
 // nothing and yields the full history; a client that is already up-to-date
 // (or ahead, e.g. after server-side removals) gets a 400 UnnecessaryBiz
 // reply instead of an empty payload.
-func (s *ServiceNotification) GetNotificationBatchUpdate(clientLatestNid uint) (*[]model.Notification, error) {
+func (s *ServiceNotification) GetNotificationBatchUpdate(clientLatestNid uint) (*[]model.NotificationDTO, error) {
 	// server-side latest nid; 0 when the repo is empty
 	repoLatestNid, err := s.RepoNotification.GetLatestPostedNotificationNid()
 	if err != nil {
@@ -173,5 +191,9 @@ func (s *ServiceNotification) GetNotificationBatchUpdate(clientLatestNid uint) (
 	if err != nil {
 		return nil, err
 	}
-	return batch, nil
+
+	// build dto from model
+	batchDTO := model.TransNotificationBatchModel2DTO(batch)
+
+	return batchDTO, nil
 }
