@@ -1,6 +1,7 @@
 package dbware
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -30,6 +31,10 @@ func NewProviderDB(ctx struct {
 
 	gormLogger := logger.NewSlogLogger(slog.Default(), logger.Config{
 		LogLevel: logLevel,
+		// expected lookups such as "calendar not created" / "notification hidden"
+		// return gorm.ErrRecordNotFound as part of normal API behaviour; logging
+		// them as SQL errors floods the logs and hides real failures
+		IgnoreRecordNotFoundError: true,
 	})
 
 	// create or connect db
@@ -38,6 +43,10 @@ func NewProviderDB(ctx struct {
 		TranslateError: true,
 	})
 	if err != nil {
+		return nil, err
+	}
+
+	if err := applySQLitePragmas(db); err != nil {
 		return nil, err
 	}
 
@@ -60,6 +69,39 @@ func NewProviderDB(ctx struct {
 	}
 
 	return &ProviderDB{db: db}, nil
+}
+
+// applySQLitePragmas configures the SQLite connection for reliable behaviour
+// under concurrent API traffic:
+//   - journal_mode=WAL: readers do not block the writer and vice versa;
+//   - busy_timeout=5000: wait for a lock instead of failing immediately with
+//     SQLITE_BUSY ("database is locked");
+//   - foreign_keys=ON: enforce declared relations (e.g. calendar_items);
+//   - synchronous=NORMAL: durable default recommended together with WAL.
+//
+// busy_timeout / foreign_keys are per-connection settings, so the pool is
+// pinned to one connection: combined with busy_timeout, write transactions
+// serialize in-process instead of racing on SQLite's single writer lock.
+func applySQLitePragmas(db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	sqlDB.SetConnMaxLifetime(0)
+
+	for _, stmt := range []string{
+		"PRAGMA journal_mode = WAL",
+		"PRAGMA busy_timeout = 5000",
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA synchronous = NORMAL",
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("apply %s: %w", stmt, err)
+		}
+	}
+	return nil
 }
 
 // migrateLegacyTokenHash rebuilds refresh_tokens without the removed

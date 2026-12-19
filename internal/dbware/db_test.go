@@ -2,6 +2,9 @@ package dbware
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,5 +125,103 @@ func TestCalendarItemTableCreatedAndUsable(t *testing.T) {
 	}
 	if len(got.Records) != 1 || got.Records[0].Title != "CS" {
 		t.Fatalf("records mismatch: %+v", got.Records)
+	}
+}
+
+// NewProviderDB must enable SQLite's safety pragmas (WAL, busy_timeout,
+// foreign keys, synchronous=NORMAL) and pin the pool to one connection so the
+// per-connection pragmas hold for every query.
+func TestSQLitePragmasApplied(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "pragmas.db")
+	p, err := NewProviderDB(struct {
+		IsDebugMode bool
+		DSN         string
+	}{false, dsn})
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	defer p.Close()
+
+	var journal string
+	if err := p.DB().Raw("PRAGMA journal_mode").Scan(&journal).Error; err != nil {
+		t.Fatalf("query journal_mode: %v", err)
+	}
+	if !strings.EqualFold(journal, "wal") {
+		t.Fatalf("journal_mode = %q, want wal", journal)
+	}
+
+	var busyTimeout int
+	if err := p.DB().Raw("PRAGMA busy_timeout").Scan(&busyTimeout).Error; err != nil {
+		t.Fatalf("query busy_timeout: %v", err)
+	}
+	if busyTimeout != 5000 {
+		t.Fatalf("busy_timeout = %d, want 5000", busyTimeout)
+	}
+
+	var foreignKeys int
+	if err := p.DB().Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error; err != nil {
+		t.Fatalf("query foreign_keys: %v", err)
+	}
+	if foreignKeys != 1 {
+		t.Fatalf("foreign_keys = %d, want 1", foreignKeys)
+	}
+
+	var syncMode int
+	if err := p.DB().Raw("PRAGMA synchronous").Scan(&syncMode).Error; err != nil {
+		t.Fatalf("query synchronous: %v", err)
+	}
+	if syncMode != 1 { // 1 == NORMAL
+		t.Fatalf("synchronous = %d, want 1 (NORMAL)", syncMode)
+	}
+
+	sqlDB, err := p.DB().DB()
+	if err != nil {
+		t.Fatalf("sql db: %v", err)
+	}
+	if got := sqlDB.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("MaxOpenConnections = %d, want 1", got)
+	}
+}
+
+// Concurrent writes must serialize cleanly instead of failing with
+// SQLITE_BUSY ("database is locked").
+func TestSQLiteConcurrentWritesNoLockError(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "concurrent.db")
+	p, err := NewProviderDB(struct {
+		IsDebugMode bool
+		DSN         string
+	}{false, dsn})
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	defer p.Close()
+
+	const n = 16
+	var wg sync.WaitGroup
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			rec := &model.RegistercodeRecord{
+				RawHex: model.RegistercodeRawHex(fmt.Sprintf("concurrent-code-%02d", i)),
+			}
+			if err := p.DB().Create(rec).Error; err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent write failed: %v", err)
+	}
+
+	var count int64
+	if err := p.DB().Model(&model.RegistercodeRecord{}).Count(&count).Error; err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != n {
+		t.Fatalf("rows = %d, want %d", count, n)
 	}
 }
