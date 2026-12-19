@@ -22,6 +22,11 @@ import (
 // middleware authentication and the dependency-free ping handler.
 func newAuthTestRouter(t *testing.T) (*echo.Echo, *crypto.ProviderCrypto) {
 	t.Helper()
+	return newAuthTestRouterWithConfig(t, &config.Config{})
+}
+
+func newAuthTestRouterWithConfig(t *testing.T, cfg *config.Config) (*echo.Echo, *crypto.ProviderCrypto) {
+	t.Helper()
 
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -33,7 +38,7 @@ func newAuthTestRouter(t *testing.T) (*echo.Echo, *crypto.ProviderCrypto) {
 		AccessTokenExpireTime: time.Hour,
 	}
 	h := &handler.HandlerComplex{}
-	return New(h, pc, &config.Config{}), pc
+	return New(h, pc, cfg), pc
 }
 
 func TestPingRequiresAuthenticationAndReportsVersion(t *testing.T) {
@@ -73,6 +78,75 @@ func TestPingRequiresAuthenticationAndReportsVersion(t *testing.T) {
 	want := "server ok version " + consts.Version
 	if resp.Message != want {
 		t.Fatalf("ping message = %q, want %q", resp.Message, want)
+	}
+
+	for header, wantHeader := range map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options":        "DENY",
+		"Referrer-Policy":        "no-referrer",
+		"Cache-Control":          "no-store",
+	} {
+		if got := rec.Header().Get(header); got != wantHeader {
+			t.Fatalf("response header %s = %q, want %q", header, got, wantHeader)
+		}
+	}
+}
+
+// By default the client IP comes from the TCP peer only: spoofing
+// X-Forwarded-For must not create a fresh rate-limit bucket.
+func TestRateLimitIgnoresSpoofedForwardedForByDefault(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Http.RateLimit.Enabled = true
+	cfg.Http.RateLimit.Rate = 0
+	cfg.Http.RateLimit.Burst = 1
+	cfg.Http.RateLimit.ExpiresIn = time.Minute
+	e, _ := newAuthTestRouterWithConfig(t, cfg)
+
+	do := func(xff string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+		req.RemoteAddr = "127.0.0.1:5555"
+		req.Header.Set("X-Forwarded-For", xff)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := do("198.51.100.1"); got != http.StatusUnauthorized {
+		t.Fatalf("first request = %d, want 401", got)
+	}
+	if got := do("198.51.100.2"); got != http.StatusTooManyRequests {
+		t.Fatalf("spoofed X-Forwarded-For must not bypass rate limit: got %d, want 429", got)
+	}
+}
+
+// With http.trustProxyHeaders enabled the nearest untrusted forwarded hop is
+// used, so distinct real clients get separate buckets.
+func TestRateLimitUsesForwardedForWhenTrustedProxyEnabled(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Http.TrustProxyHeaders = true
+	cfg.Http.RateLimit.Enabled = true
+	cfg.Http.RateLimit.Rate = 0
+	cfg.Http.RateLimit.Burst = 1
+	cfg.Http.RateLimit.ExpiresIn = time.Minute
+	e, _ := newAuthTestRouterWithConfig(t, cfg)
+
+	do := func(xff string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+		req.RemoteAddr = "127.0.0.1:5555" // trusted proxy hop
+		req.Header.Set("X-Forwarded-For", xff)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := do("198.51.100.1"); got != http.StatusUnauthorized {
+		t.Fatalf("first client = %d, want 401", got)
+	}
+	if got := do("198.51.100.2"); got != http.StatusUnauthorized {
+		t.Fatalf("distinct forwarded clients must use separate buckets: got %d, want 401", got)
+	}
+	if got := do("198.51.100.1"); got != http.StatusTooManyRequests {
+		t.Fatalf("second request from same forwarded client = %d, want 429", got)
 	}
 }
 

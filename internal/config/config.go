@@ -12,9 +12,14 @@ type Config struct {
 	} `mapstructure:"main"`
 
 	Http struct {
-		Port      uint   `mapstructure:"port" validate:"port" default:"4703"`
-		Address   string `mapstructure:"address" validate:"ip_addr" default:"127.0.0.1"`
-		RateLimit struct {
+		Port    uint   `mapstructure:"port" validate:"port" default:"4703"`
+		Address string `mapstructure:"address" validate:"ip_addr" default:"127.0.0.1"`
+		// TrustProxyHeaders makes client-IP extraction use X-Forwarded-For (the
+		// nearest untrusted hop). Keep it false unless a trusted reverse proxy
+		// overwrites the header; otherwise clients can spoof IPs and bypass
+		// rate limiting. Default false = use the TCP peer address only.
+		TrustProxyHeaders bool `mapstructure:"trustProxyHeaders" default:"false"`
+		RateLimit         struct {
 			Enabled   bool          `mapstructure:"enabled" default:"true"`
 			Rate      float64       `mapstructure:"rate" validate:"gte=0" default:"2"`
 			Burst     int           `mapstructure:"burst" validate:"gte=0" default:"7"`

@@ -19,9 +19,20 @@ func New(
 	// init
 	e := echo.New()
 
+	// Client IP resolution for rate limiting / logging. Echo's default legacy
+	// extractor trusts X-Forwarded-For/X-Real-IP as sent by the client, which
+	// lets anyone spoof the header and bypass per-IP rate limiting. Only use
+	// the forwarded header when explicitly configured behind a trusted proxy.
+	if cfg.Http.TrustProxyHeaders {
+		e.IPExtractor = echo.ExtractIPFromXFFHeader()
+	} else {
+		e.IPExtractor = echo.ExtractIPDirect()
+	}
+
 	// Recover is registered first so it also covers every middleware below
 	e.Use(echomw.Recover())
 	e.Use(mid.Inject())                  // injector
+	e.Use(mid.SecurityHeaders())         // security response headers
 	e.Use(mid.RateLimit(cfg))            // rate limiter
 	e.Use(echomw.BodyLimit(1024 * 1024)) // cap request bodies at 1 MiB, protects the db from abuse
 

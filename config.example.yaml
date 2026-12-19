@@ -4,6 +4,9 @@ main:
 http:
   port: 4703
   address: "127.0.0.1"
+  # 仅当部署在可信反向代理之后时设为 true：按 X-Forwarded-For 解析客户端 IP；
+  # 默认 false，只使用 TCP 对端地址，防止客户端伪造 XFF 绕过限流。
+  trustProxyHeaders: false
   rateLimit:
     enabled: true
     rate: 2

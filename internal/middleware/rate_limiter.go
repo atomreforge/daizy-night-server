@@ -39,8 +39,17 @@ func RateLimit(cfg *config.Config) echo.MiddlewareFunc {
 			return err
 		},
 		DenyHandler: func(c *echo.Context, identifier string, err error) error {
-			return echo.NewHTTPError(http.StatusTooManyRequests, string(consts.HttpExprTooManyRequests))
+			return rateLimitError{}
 		},
 	})
 
 }
+
+// rateLimitError implements abstract.InterfaceAppError so the HTTP error handler
+// answers 429 with the readable "too many requests" message instead of the
+// generic internal-server-error fallback.
+type rateLimitError struct{}
+
+func (rateLimitError) Error() string   { return string(consts.HttpExprTooManyRequests) }
+func (rateLimitError) StatusCode() int { return http.StatusTooManyRequests }
+func (rateLimitError) Respond() string { return string(consts.HttpExprTooManyRequests) }
