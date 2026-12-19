@@ -6,7 +6,7 @@
 
 The project name _Daizy Night_ is a homophone of _The Hazy Night_.
 
-> Note: the server is at an early stage (`v0.8.x`, latest tag `v0.8.3`; unreleased changes live on `dev`); the API surface is still evolving. The complete API specification lives in [docs/api.v1.md](docs/api.v1.md).
+> Note: the server is at an early stage; the API surface is still evolving. See the repository tags / releases for the current version. The complete API specification lives in [docs/api.v1.md](docs/api.v1.md).
 
 ## Features
 
@@ -18,6 +18,7 @@ The project name _Daizy Night_ is a homophone of _The Hazy Night_.
 - **Token rotation** — `POST /api/v1/refresh-access-token` exchanges a refresh token for an entirely new token pair. The presented refresh token is revoked on success; replaying it yields `401`. Each device holds an independent refresh token, so refreshing on one device does not affect other sessions.
 - **Single-device signout** — `POST /api/v1/user/signout` revokes the refresh token of the current session. The operation is idempotent. Access tokens have no blacklist and stay valid until their own expiry (≤15m).
 - **Authentication & authorization** — `echo-jwt` middleware performs authentication; role control distinguishes `user` and `admin`. Self-access routes under `/api/v1/user/{username}/...` verify that the path segment matches the authenticated identity (`403` otherwise); the acting `uid` is always taken from JWT claims.
+- **Admin accounts (manual by design)** — every registered user gets role `user`; there is no API to create or promote an `admin`. Administrator provisioning is an operational step performed out-of-band (e.g. directly in the database) before calling `/api/v1/admin/*`.
 
 ### Profile & calendar
 
@@ -38,7 +39,8 @@ The project name _Daizy Night_ is a homophone of _The Hazy Night_.
 
 ### Platform & security
 
-- **Rate limiting** — a per-client-IP, in-memory token bucket; `enabled`, `rate`, `burst` and `expiresIn` are configurable. Exceeding the limit yields `429`.
+- **Rate limiting** — a per-client-IP, in-memory token bucket; `enabled`, `rate`, `burst` and `expiresIn` are configurable. Exceeding the limit yields `429`. By default the client IP is the TCP peer address (`X-Forwarded-For` / `X-Real-IP` are ignored so clients cannot spoof their IP); set `http.trustProxyHeaders: true` only behind a trusted reverse proxy.
+- **Security headers** — every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 - **Request body limit** — request bodies are capped at 1 MiB; larger requests are rejected with `413`.
 - **HTTPS / TLS** — the server can serve HTTPS directly (`security.tlsEnabled` plus certificate/key files); plain HTTP remains available when disabled.
 - **Reserved / not implemented** — GitHub OAuth (constants defined, requests return `FeatureUnsupported`), session-based signout (`session` placeholder), `POST /api/v1/admin/sudo` placeholder, event subsystem (`model.Event` / `consts.EventType`, no persistence or routes yet).
@@ -147,7 +149,23 @@ Tests use isolated in-memory SQLite databases (`mode=memory&cache=shared`); noti
 | --- | --- |
 | `run` | Starts the server via `go run` |
 | `setup` | Frees port 4703, removes `./data.db`, then starts the server |
-| `build` | Cross-compilation script; see the notes inside regarding CGO limitations |
+| `build` | Cross-compilation script; see the notes inside and the section below regarding CGO limitations |
+
+## SQLite driver & CGO
+
+The storage layer uses GORM with `gorm.io/driver/sqlite`, which wraps the **CGO-based `mattn/go-sqlite3` driver**. This has concrete build/deployment implications, and there are two ways to handle them:
+
+| | Keep `mattn/go-sqlite3` (CGO, current) | Switch to a pure-Go driver (e.g. `glebarez/sqlite` / `modernc.org/sqlite`) |
+| --- | --- | --- |
+| Build toolchain | Requires a C compiler (`gcc`/`clang`) on the build machine | No C compiler; `CGO_ENABLED=0` works |
+| Cross-compilation | Needs a CGO toolchain per target OS/arch (build on the target, in a container, or with a cross toolchain) | Plain `GOOS`/`GOARCH` cross-compilation, single static binary |
+| Binary / runtime | Links the C runtime; `CGO_ENABLED=0` builds **compile but link a stub driver** that fails at runtime when opening the database | Pure Go; no libc dependency |
+| Behavior | Mature, widely used, full SQLite features, good performance | Different SQLite engine/version, larger binary, somewhat different performance and DSN/pragma/error semantics; requires re-validating migrations, pragmas and GORM error translation |
+| Code impact | None (current) | Replace the dialector import and re-run the full test suite and staging checks |
+
+The repository currently uses the CGO driver. The `CGO_ENABLED=0` Linux/Darwin lines in `build` are therefore only compile checks — **do not ship those binaries**. Either build with CGO enabled for the target platform (for example in a Linux container with `gcc`) or switch to a pure-Go driver before cross-compiling.
+
+At startup the server pins SQLite to a single connection and applies `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL` so concurrent API traffic serializes cleanly instead of failing with `SQLITE_BUSY`.
 
 ## Configuration Reference
 
@@ -156,6 +174,7 @@ Tests use isolated in-memory SQLite databases (`mode=memory&cache=shared`); noti
 | `main` | `isDebugMode` | `true` | no | Debug logging and behavior |
 | `http` | `port` | `4703` | no | Listening port |
 | `http` | `address` | `127.0.0.1` | no | Bind address |
+| `http` | `trustProxyHeaders` | `false` | no | Use `X-Forwarded-For` for client IP (only behind a trusted proxy); default uses the TCP peer address |
 | `http.rateLimit` | `enabled` | `true` | no | Enables rate limiting |
 | `http.rateLimit` | `rate` | `2` | no | Tokens refilled per second |
 | `http.rateLimit` | `burst` | `7` | no | Bucket capacity |
@@ -329,7 +348,7 @@ This project is licensed under the **Server Side Public License, version 1 (SSPL
 
 ## Changelog
 
-- **Unreleased** — `GET /api/v1/ping` authenticated heartbeat (reports `consts.Version`); notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); regression & race tests
+- **Unreleased** — `GET /api/v1/ping` authenticated heartbeat (reports `consts.Version`); notification API boundary hardened with a dedicated `NotificationDTO` (inlined `md_title` / `md_content`, numeric `nid`, no GORM internals); `POST /api/v1/admin/notif/create` now returns the allocated `nid`; `update` preserves `post_by` / `post_at`; calendar delete-then-recreate fixed (stale soft-deleted calendar purged before create); rate-limit client-IP hardening (direct peer by default, optional trusted-proxy XFF) and security response headers; SQLite WAL/busy_timeout pragmas with single-connection pool; regression & race tests
 - **v0.8.3** — notification create endpoint; posted-only reads (drafts/withdrawn hidden with 404 or omitted; delta upper bound = latest posted nid); SSPL-1.0 license
 - **v0.8.2** — notification subsystem restored with tests; HTTP status-code fixes; docs
 - **v0.8.1** — notification subsystem refactor

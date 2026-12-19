@@ -1,11 +1,22 @@
-# 交叉编译脚本（Git Bash / sh 下运行：sh build）
+# 构建脚本（Git Bash / sh 下运行：sh build）
 #
-# 注意：server 依赖 mattn/go-sqlite3（需要 CGO）。
-#  - windows：使用本机 CGO 构建（需本机 gcc，当前环境可用）
-#  - linux / darwin：CGO_ENABLED=0 只能编出 mattn 的 static_mock 存根，
-#    能编译但运行时打开数据库即报错；需先切换纯 Go 驱动（如 glebarez/sqlite）
-#    才能产出可用的 linux/darwin 二进制。
-
+# 当前 server 的 SQLite 存储使用 gorm.io/driver/sqlite，其底层是依赖 CGO 的
+# mattn/go-sqlite3。两种可行的构建/部署路线：
+#
+# [A] 保留 CGO 驱动（当前代码，无需改动）
+#   - 构建机必须有 C 编译器（gcc/clang），并启用 CGO_ENABLED=1。
+#   - 交叉编译需要目标平台的 C 工具链：在目标系统/容器（如带 gcc 的 Linux
+#     容器）内构建，或使用对应 os/arch 的交叉编译器（CC=...）。
+#   - 注意：CGO_ENABLED=0 只能编出 mattn 的 stub，能编译通过但运行期打开
+#     数据库会报错，因此下面 linux/darwin 的 CGO_ENABLED=0 产物仅用于编译
+#     检查，不能发布。
+#
+# [B] 切换到纯 Go 驱动（如 github.com/glebarez/sqlite / modernc.org/sqlite）
+#   - 无需 C 编译器，CGO_ENABLED=0 可直接交叉编译出静态单文件二进制。
+#   - 代价：需要替换 gorm dialector 导入，并重新验证迁移、pragma、错误语义与性能；
+#     不同 SQLite 实现的版本/行为与 mattn 不完全一致。
+#
+# 当前仓库仍使用 [A]；上线构建请使用目标平台的 CGO 构建（例如 Linux 容器内 gcc）。
 go build -o dnserver-x64-windows.exe ./cmd/main.go
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o dnserver-arm64-darwin ./cmd/main.go
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dnserver-x64-linux ./cmd/main.go

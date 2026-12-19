@@ -6,7 +6,7 @@
 
 项目名 _Daizy Night_ 是 _The Hazy Night_ 的谐音。
 
-> 说明：服务端处于早期阶段（`v0.8.x`，最新标签 `v0.8.3`，未发布改动位于 `dev` 分支），API 仍在演进。完整 API 规范见 [docs/api.v1.md](../docs/api.v1.md)。
+> 说明：服务端处于早期阶段，API 仍在演进。当前版本请查看仓库的 tags / releases。完整 API 规范见 [docs/api.v1.md](../docs/api.v1.md)。
 
 ## 功能特性
 
@@ -18,6 +18,7 @@
 - **令牌轮换** — `POST /api/v1/refresh-access-token` 以 refresh token 换发全新的令牌对。刷新成功后，被使用的 refresh token 随即吊销，重放将得到 `401`。每台设备持有独立的 refresh token，一台设备刷新不影响其他设备的会话。
 - **单设备登出** — `POST /api/v1/user/signout` 吊销当前会话的 refresh token，该操作幂等。access token 没有黑名单机制，在自身过期前（≤15 分钟）仍然有效。
 - **认证与授权** — `echo-jwt` 中间件负责认证；角色控制区分 `user` 与 `admin`。`/api/v1/user/{username}/...` 下的自我访问路由校验路径段与认证身份一致（不一致返回 `403`）；实际生效的 `uid` 始终取自 JWT claims。
+- **管理员账号（业务设计：手动创建）** — 所有注册用户默认角色为 `user`；服务端不提供创建或提权 `admin` 的 API。管理员账号需以运维方式手动创建/提权（例如直接操作数据库），之后才能调用 `/api/v1/admin/*`。
 
 ### 资料与课表
 
@@ -38,7 +39,8 @@
 
 ### 平台与安全
 
-- **速率限制** — 按客户端 IP 维度的内存令牌桶；`enabled`、`rate`、`burst`、`expiresIn` 均可配置。超限返回 `429`。
+- **速率限制** — 按客户端 IP 维度的内存令牌桶；`enabled`、`rate`、`burst`、`expiresIn` 均可配置。超限返回 `429`。默认仅使用 TCP 对端地址作为客户端 IP（忽略 `X-Forwarded-For` / `X-Real-IP`，防止客户端伪造请求头绕过限流）；仅当部署在可信反向代理之后时才可设置 `http.trustProxyHeaders: true`。
+- **安全响应头** — 所有响应均携带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与 `Cache-Control: no-store`。
 - **请求体上限** — 请求体上限为 1 MiB，超限返回 `413`。
 - **HTTPS / TLS** — 服务端可直接提供 HTTPS（`security.tlsEnabled` 加证书/私钥文件）；关闭时提供明文 HTTP。
 - **预留 / 未实现** — GitHub OAuth（常量已定义，请求返回 `FeatureUnsupported`）、按会话登出（`session` 占位字段）、`POST /api/v1/admin/sudo` 占位实现、事件子系统（`model.Event` / `consts.EventType`，尚无持久化与路由）。
@@ -147,7 +149,23 @@ go test -race ./internal/dbware ./internal/service
 | --- | --- |
 | `run` | 通过 `go run` 启动服务端 |
 | `setup` | 释放 4703 端口、删除 `./data.db` 后启动服务端 |
-| `build` | 交叉编译脚本；CGO 限制见脚本内注释 |
+| `build` | 交叉编译脚本；CGO 限制见脚本内注释及下文说明 |
+
+## SQLite 驱动与 CGO
+
+存储层使用 GORM + `gorm.io/driver/sqlite`，其底层是 **依赖 CGO 的 `mattn/go-sqlite3` 驱动**。这对构建与部署有实际影响，有两种处理方式：
+
+| | 保留 `mattn/go-sqlite3`（CGO，当前方案） | 切换到纯 Go 驱动（如 `glebarez/sqlite` / `modernc.org/sqlite`） |
+| --- | --- | --- |
+| 构建工具链 | 构建机需要 C 编译器（`gcc`/`clang`） | 无需 C 编译器，`CGO_ENABLED=0` 可直接工作 |
+| 交叉编译 | 需要目标 OS/架构对应的 CGO 工具链（在目标平台/容器内构建，或使用交叉编译工具链） | 直接按 `GOOS`/`GOARCH` 交叉编译，产出单个静态二进制 |
+| 二进制/运行 | 依赖 C 运行时；`CGO_ENABLED=0` 虽可编译，但链接的是 **stub 驱动**，运行期打开数据库会直接报错 | 纯 Go，无 libc 依赖 |
+| 行为 | 成熟、广泛使用、SQLite 功能完整、性能好 | SQLite 引擎/版本不同，二进制更大，性能与 DSN/pragma/错误语义略有差异；需重新验证迁移、pragma 与 GORM 错误转换 |
+| 代码改动 | 无（当前方案） | 需替换 dialector 导入，并重跑完整测试与预发验证 |
+
+当前仓库使用 CGO 驱动。因此 `build` 中 `CGO_ENABLED=0` 的 Linux/Darwin 目标仅可用于编译检查——**不要发布这些产物**。上线需为目标平台启用 CGO 构建（例如在带 `gcc` 的 Linux 容器内构建），或在交叉编译前切换到纯 Go 驱动。
+
+服务启动时会将 SQLite 连接池固定为单连接，并应用 `journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL`，使并发请求在进程内串行写入而不会因 `SQLITE_BUSY` 失败。
 
 ## 配置参考
 
@@ -156,6 +174,7 @@ go test -race ./internal/dbware ./internal/service
 | `main` | `isDebugMode` | `true` | 否 | 调试日志与行为 |
 | `http` | `port` | `4703` | 否 | 监听端口 |
 | `http` | `address` | `127.0.0.1` | 否 | 绑定地址 |
+| `http` | `trustProxyHeaders` | `false` | 否 | 使用 `X-Forwarded-For` 解析客户端 IP（仅限可信反代之后）；默认使用 TCP 对端地址 |
 | `http.rateLimit` | `enabled` | `true` | 否 | 是否启用限流 |
 | `http.rateLimit` | `rate` | `2` | 否 | 每秒补充令牌数 |
 | `http.rateLimit` | `burst` | `7` | 否 | 桶容量 |
@@ -329,7 +348,7 @@ i18n/                    多语言 README
 
 ## 更新日志
 
-- **未发布（dev）** — 新增 `GET /api/v1/ping` 认证心跳端点（返回 `consts.Version`）；通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；回归与竞态测试
+- **未发布（dev）** — 新增 `GET /api/v1/ping` 认证心跳端点（返回 `consts.Version`）；通知 API 边界加固：引入专用 `NotificationDTO`（`md_title` / `md_content` 顶层内联、数字 `nid`、不暴露 GORM 内部字段）；`POST /api/v1/admin/notif/create` 现在返回分配的 `nid`；`update` 保留 `post_by`/`post_at`；修复课表删除后重建（创建前清理残留软删除课表）；限流客户端 IP 加固（默认仅 TCP 对端，可选可信反代 XFF）与安全响应头；SQLite 启用 WAL/busy_timeout 等 pragma 并固定单连接池；回归与竞态测试
 - **v0.8.3** — 新增通知创建端点；读取仅返回已发布通知（草稿/撤回以 404 隐藏或从区间省略，增量上界为最新已发布 nid）；采用 SSPL-1.0 许可证
 - **v0.8.2** — 恢复通知子系统并补测试；修正 HTTP 状态码；文档
 - **v0.8.1** — 通知子系统重构

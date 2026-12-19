@@ -27,6 +27,12 @@
 按客户端 IP 全局限流，超限返回 `429` `{"message": "too many requests"}`。
 默认：速率 `2 req/s`，突发 `7`，窗口 `3m`（`http.rateLimit` 可配置，`enabled: false` 可关闭）。
 
+客户端 IP 默认取 TCP 对端地址，忽略 `X-Forwarded-For` / `X-Real-IP`（防止伪造请求头绕过限流）；仅当部署在可信反向代理之后时才将 `http.trustProxyHeaders` 设为 `true`，此时按 `X-Forwarded-For` 中最近的可信跳之外的地址识别客户端。
+
+### 安全响应头
+
+所有响应均携带：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`（认证与业务响应不应被缓存）。
+
 ### 请求体上限
 
 所有端点的请求体上限为 1 MiB（同时依据 `Content-Length` 与实际读取长度判定）；超限返回 `413`，message 为固定回退文本 `internal server error`。
@@ -361,7 +367,7 @@
 
 响应：
 
-- `200` `{"message": "server ok version v0.8.3"}`（版本号取自 `internal/consts.Version`，可在构建时通过 `-ldflags "-X github.com/atomreforge/daizy-night-server/internal/consts.Version=vX.Y.Z"` 覆盖）
+- `200` `{"message": "server ok version <version>"}`（例如 `server ok version vX.Y.Z`；版本号取自 `internal/consts.Version`，可在构建时通过 `-ldflags "-X github.com/atomreforge/daizy-night-server/internal/consts.Version=vX.Y.Z"` 覆盖）
 - `401` access token 缺失、无效或过期
 
 ### GET /api/v1/public/health/db
@@ -463,6 +469,8 @@
 
 通知管理端点，均需要认证且要求 `admin` 角色。
 
+> 管理员账号为**手动创建/提权**（业务设计）：新注册用户角色恒为 `user`，服务端不提供创建或提权 `admin` 的 API；需由运维在库中直接创建/提权管理员后再访问 `/api/v1/admin/*`。
+
 > 请求体绑定说明：`create` / `update` 的管理端请求结构未加 json 标签，外层键按 Go 字段名（`Md`、`TitlePreview`、`Levels`、`Nid`）大小写不敏感匹配；内层 `Md` 对象对应 `model.Markdown`，键为 `md_title` / `md_content`。`post` / `withdraw` / `delete` 的请求体使用小写 `{"nid": uint}`。
 
 #### POST /api/v1/admin/notif/create
@@ -544,7 +552,7 @@
 - 客户端保存的 refresh token 一旦被使用即作废，重放会得到 401，此时应引导用户重新登录
 - access token 无黑名单机制：`signout` 之后已签发的 access token 仍存活至其自身过期（≤15m）
 
-## 版本说明（v0.8.3 与 dev 未发布改动）
+## 版本说明（含未发布改动）
 
 - 新增 `GET /api/v1/ping` 认证心跳端点（返回 `server ok version <Version>`）
 - 通知响应改为专用 DTO：`md_title` / `md_content` 顶层内联，`nid` 为数字（不再暴露 GORM 内部字段）
@@ -552,3 +560,5 @@
 - `POST /api/v1/admin/notif/create` 新增并返回分配的 `nid`
 - 课表 `DELETE` 后可再次 `PUT` 重新创建（新的 `calendar_id`）
 - 服务端支持 HTTPS（`security.tlsEnabled`）
+- 限流客户端 IP 默认忽略可伪造的转发头（可选 `http.trustProxyHeaders`），并统一输出安全响应头
+- SQLite 启动时启用 `journal_mode=WAL`、`busy_timeout=5000`、`foreign_keys=ON`、`synchronous=NORMAL` 并固定单连接池
