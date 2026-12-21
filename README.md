@@ -2,7 +2,7 @@
 
 **daizy-night-server** is the backend server for online acitivities of ATOM Reforge Community.
 
-The project name _Daizy Night_ is a homophone of _The Hazy Night_.
+The project name **_Daizy Night_** is a homophone of **_The Hazy Night_**.
 
 > Note: the server is at an early stage; the API surface is still evolving. See the repository tags / releases for the current version. The complete API specification lives in [docs/api.v1.md](docs/api.v1.md).
 
