@@ -181,55 +181,6 @@ func (s *ServiceUser) Login(b *model.LoginBody) (success bool, accessToken strin
 	return false, "", "", errs.BuildErrSupport(errs.FeatureUnsupported, http.StatusBadRequest)
 }
 
-/*
-//repalced
-
-	func (s *ServiceUser) RefreshAccessToken(rawToken string) (success bool, accessToken string, refreshToken string, err error) {
-		payload, err := s.crypto.VerifyRefreshToken(rawToken)
-		if err != nil {
-			return false, "", "", err
-		}
-
-		valid, err := s.repoToken.GetRefreshToken(payload.Uid, rawToken)
-		if err != nil {
-			return false, "", "", err
-		}
-
-		if !valid {
-			return false, "", "", errs.BuildErrUserLogin(errs.UserLoginParamsIncorrect, http.StatusBadRequest, string(consts.ExprIndetermined))
-		}
-
-		if err = s.repoToken.RevokeUserTokens(payload.Uid); err != nil {
-			return false, "", "", err
-		}
-
-		payloadAccess := model.JwtAccessTokenPayload{
-			Uid:      payload.Uid,
-			Username: payload.Username,
-			Role:     payload.Role,
-		}
-		accessToken, err = s.crypto.SignAccessToken(payloadAccess)
-		if err != nil {
-			return false, "", "", err
-		}
-
-		payloadRefresh := model.JwtRefreshTokenPayload{
-			Uid:      payload.Uid,
-			Username: payload.Username,
-			Role:     payload.Role,
-		}
-		refreshToken, err = s.crypto.SignRefreshToken(payloadRefresh)
-		if err != nil {
-			return false, "", "", err
-		}
-
-		err = s.repoToken.SaveRefreshToken(payload.Uid, refreshToken)
-		if err != nil {
-			return false, "", "", err
-		}
-		return true, accessToken, refreshToken, nil
-	}
-*/
 func (s *ServiceUser) RefreshAccessToken(rawToken string) (success bool, accessToken string, refreshToken string, err error) {
 	inputPayload, err := s.crypto.VerifyRefreshToken(rawToken)
 	if err != nil {
